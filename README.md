@@ -1,22 +1,22 @@
 # StepForge downloads
 
-Updated 2026-12-02 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
+Updated 2026-12-03 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
 
-**112 downloads** of installers across 8 releases.
+**121 downloads** of installers across 8 releases.
 
 | Platform | Downloads |
 |---|---:|
-| Windows | 45 |
-| macOS (Apple silicon) | 17 |
-| macOS (Intel) | 12 |
-| Linux AppImage | 25 |
-| Linux .deb | 13 |
+| Windows | 46 |
+| macOS (Apple silicon) | 19 |
+| macOS (Intel) | 14 |
+| Linux AppImage | 27 |
+| Linux .deb | 15 |
 
 ## By release
 
 | Release | Windows | macOS (Apple silicon) | macOS (Intel) | Linux AppImage | Linux .deb | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| [v0.1.0-beta.11](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.11) | 17 | 2 | 2 | 2 | 2 | 25 |
+| [v0.1.0-beta.11](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.11) | 18 | 4 | 4 | 4 | 4 | 34 |
 | [v0.1.0-beta.10](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.10) | 2 | 2 | 1 | 2 | 2 | 9 |
 | [v0.1.0-beta.6](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.6) | 11 | 3 | 4 | 6 | 3 | 27 |
 | [v0.1.0-beta.5](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.5) | 6 | 4 | 1 | 10 | 1 | 22 |
@@ -31,6 +31,7 @@ Each day's increase in the running total (all releases and platforms).
 
 | Date | New | Running total |
 |---|---:|---:|
+| 2026-12-03 | 9 | 121 |
 | 2026-12-02 | 5 | 112 |
 | 2026-11-30 | 3 | 107 |
 | 2026-11-29 | 2 | 104 |
