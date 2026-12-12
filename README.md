@@ -1,6 +1,6 @@
 # StepForge downloads
 
-Updated 2026-12-11 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
+Updated 2026-12-12 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
 
 **149 downloads** of installers across 8 releases.
 
@@ -31,6 +31,7 @@ Each day's increase in the running total (all releases and platforms).
 
 | Date | New | Running total |
 |---|---:|---:|
+| 2026-12-12 | 0 | 149 |
 | 2026-12-11 | 3 | 149 |
 | 2026-12-10 | 2 | 146 |
 | 2026-12-09 | 3 | 144 |
