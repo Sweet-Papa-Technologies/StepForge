@@ -77,6 +77,15 @@ the charts.
   crossovers, jacks and mines, or leave them for the model to choose.
 - **Your rhythm.** Cap a chart at 4ths, 8ths or 16ths, or switch on Stream mode
   for unbroken runs at one subdivision with real breaks between them.
+- **A second listen.** StepForge Flow v1.9, the default, follows the model with
+  the *StepForge Polisher*: it listens to the song again and edits each chart
+  to follow it more closely (accents, fills, held notes, repeated phrases), for
+  the players you pick (Casual, DDR, ITG tech, ITG stamina or Keyboard) and to
+  the sliders you set. The app keeps the chart as the model wrote it, with a
+  report of every change and why. Prefer the model's own chart for a song?
+  Pick **Flow v1.6 — Classic**. Each chart is stamped with the release that
+  made it (`StepForge Flow v1.9` or `StepForge Flow v1.6`), so you can tell
+  them apart in ITGmania.
 - **Fix one part, keep the rest.** Mark a range of bars in the player and give
   it new arrows, or write it again with its own settings (subdivision, density,
   jumps, crossovers). Nothing outside the range changes.
@@ -106,6 +115,12 @@ difficulty. Overall the lead (0.015) is too small for 180 songs to tell from
 level; at Medium it is real. It is also clearly cleaner to play. Beginner is
 still its weakest difficulty. Some decoder settings were tuned on 60 of the 180
 songs; on the other 120 the picture is the same (0.685 vs 0.671).
+
+The table measures the Flow v1.6 model's own charts, which is what **Flow v1.6
+— Classic** writes. **Flow v1.9**, the app's default, is that same model
+followed by the StepForge Polisher. The Polisher changes notes, and its charts
+have not been scored on this benchmark: v1.9 was made the default after
+play-testing on a dance pad, not on these numbers.
 
 These are the numbers for 0.1.0-beta.11 and later, which ship StepForge Flow
 v1.6. Its two networks are v1.5's (0.1.0-beta.10), so step placement is the
@@ -146,6 +161,18 @@ Beginner and Easy. See the
    feet ("the other foot steps on its home panel") rather than arrow columns.
 4. **Check.** An exact search over every possible foot position picks the final
    arrows, which is why every chart is physically playable whatever the networks say.
+5. **Polish** (Flow v1.9). The *StepForge Polisher* (`tools/polisher`) listens to
+   the song again for what a chart should answer (energy, phrases, accents, held
+   notes, fills), reads the chart the way a player's feet would, and proposes
+   edits one pass at a time. Edits that break one of its hard checks are taken
+   back, and a chart it cannot leave clean stays as the model wrote it. What
+   each difficulty may contain, and for which players, is written down in the
+   [Step Bible](docs/v4/Step%20Bible.md); the design is in
+   [`docs/v4`](docs/v4/StepForge%20Polisher%20requirements%20and%20design.md).
+   A polished chart's held notes and foot flow are then checked against the
+   limits the Step Bible sets for the players it was polished for, not the
+   generator's own, and the app says why under any gate that fails.
+   Flow v1.6 — Classic stops at step 4 and keeps the generator's limits.
 
 Both networks run with ONNX Runtime on the CPU. The
 [model card](models/stepforge_flow/MODEL_CARD.md) describes what was built; the

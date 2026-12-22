@@ -1,0 +1,1475 @@
+# Step Bible data file of the StepForge Polisher (design: "Step Bible as data"; FR-23, FR-24, C6).
+#
+# The rulebook in docs/v4/Step Bible.md, as data: one entry per ID in that document (every ID on an
+# "ID:" line and every anti_* ID of the anti-pattern table). polisher/bible.py loads this file,
+# checks it against data/bible.schema.json and refuses to run on a file that does not match;
+# `check_bible()` also compares the IDs here with the document's, both ways. Nothing in this file is
+# repeated in code: change a number here and the detectors, gates and passes follow.
+#
+# Entry fields
+#   id, family, names
+#   detect      how patterns.py recognises it. `kind` picks the detector; every other key is one
+#               of its thresholds. Note values ("snaps") are rows per measure: 4 quarter notes,
+#               8 eighths, 12, 16, 24, 32 ... A larger number is a finer, faster note.
+#               `min_snap: 8` reads "8ths or finer". Lengths in beats: `min_*` is inclusive,
+#               `max_*` exclusive. `provisional: true` marks thresholds the Bible did not source.
+#   generate    how a pass creates it: {op: add|retype|set_column|remove|move, pass: <pass id>,
+#               template: ...}; {op: pass, pass: <pass id>} for structure-level rules a pass
+#               enforces; {op: none} for what the polisher never creates.
+#               Templates: {kind: sequence, variants: [...]} where a variant is panels in order,
+#               "LDUR" for single steps, space-separated with "+" joining simultaneous panels when
+#               jumps are involved ("L+R U+D L+R"); or {kind: rule, rule: <name>, ...params} with
+#               rule one of repeat, alternate, aba, sweep, pair, run, hold, roll, mine, jump
+#               (jump takes `shapes`, from L+R, U+D, L+D, L+U, D+R, U+R).
+#   triggers    cue types that call for it, strongest reason first. The trigger table
+#               (Bible.trigger_table) is generated from these; see trigger_overrides at the end.
+#   wanted_by   optional. Profiles whose crowd the Bible's Audience line names. Their trigger
+#               tables list this entry ahead of the others. Leaving it out means every profile.
+#   audiences   per profile and difficulty slot: allow, deny or marked_only (allowed only when a
+#               mine or hold signals it). An Edit chart is ruled like Challenge.
+#               For anti_* entries, deny means "this crowd objects to it" and allow means it does
+#               not, or the fault cannot occur there.
+#   limits      optional numeric rules the difficulty gate enforces. Each key is one value, a
+#               table by slot, or a table by profile (with `default`) of either; a slot left
+#               out, or null, means no limit. Keys in use:
+#                 max_snap          finest note value: for a one-row pattern the grid line it
+#                                   sits on, for a longer one its fastest interval (192 = any)
+#                 max_share         by slot: {note value: largest share of the chart's rows that
+#                                   may be that value or finer}
+#                 max_length        most rows one instance may have
+#                 shapes            jump shapes allowed (no entry = all six)
+#                 max_corner_share  largest share of jumps that may be corner jumps
+#                 provisional       true when any number in the block is unsourced
+#               Bible.verdict(id, profile, slot, snap=, length=) applies max_snap and max_length
+#               on top of the audience rule.
+#   budget      {per_section, per_100_notes, provisional}, optionally per_song; or per profile:
+#               {default: {...}, itg_stamina: {...}}. null = no cap. The Bible sourced almost no
+#               numbers ("Unsourced limits"), so every number here except spin.per_song carries
+#               provisional: true and is among the first values to tune. provisional: true beside
+#               nulls means the Bible names a limit in words but nobody has put a number on it.
+#   hazards     named checks the hazard gate runs when this pattern is written. `anti_orphan_island`
+#               is run on every edit (gates.hazard.always in the config), not per pattern.
+#   confidence, synthesis, sources   the entry's evidence, from its Basis line. synthesis: true
+#               when the trigger (or part of it) is an inference, not a sourced claim.
+#   notes       optional. How an ambiguous line of the document was resolved.
+#
+# tolerances    thresholds of the cue "expressed" tests, one key per cue type, plus shared
+#               measurement constants (onset_align).
+# trigger_overrides   {default | <profile>: {cue type: [ids]}}; replaces a generated list (an
+#               entry the profile denies at every slot is still left out).
+
+version: "0.3.0"
+source_document: "docs/v4/Step Bible.md"
+
+entries:
+  # ============================================================================================
+  # building blocks
+  # ============================================================================================
+  - id: step
+    family: building_block
+    names: [step, tap, note]
+    detect: {kind: single, types: [tap]}
+    generate: {op: add, pass: P03_density}
+    triggers: [energy_level, build, drop]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {beginner: 4, easy: 8, medium: 16, hard: 16, challenge: 192}
+      max_share: {easy: {8: 0.25}, medium: {16: 0.1}}
+      provisional: true
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [snap_consistency]
+    confidence: thin
+    synthesis: false
+    sources: [pattern_for_dance_wiki]
+    notes: "max_snap is the Galamoth slot table (sourced). max_share puts a number on 'sparingly' and is provisional. The Daiz case of repeated taps in place of a hold on a held word before a chorus is not a trigger here: the sustain cue lists hold and rail only."
+
+  - id: triple
+    family: building_block
+    names: [triple, saw]
+    detect: {kind: alternating_pair, min_notes: 3, max_notes: 3, min_snap: 4, provisional: true}
+    generate: {op: add, pass: P10_fills, template: {kind: rule, rule: aba}}
+    triggers: [fill]
+    wanted_by: [ddr, sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {beginner: 4, easy: 8, medium: 16, hard: 16, challenge: 192}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [one_side_load]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [pattern_for_dance_wiki, galamoth_guide]
+    notes: "16th triples from Medium up (sourced). A triple is exactly three notes; four alternating notes are a mini-drill and five or more a drill."
+
+  - id: staircase
+    family: building_block
+    names: [staircase, stairs]
+    detect: {kind: sequence, variants: [LDUR, LUDR, RUDL, RDUL], min_snap: 4, provisional: true}
+    generate: {op: add, pass: P10_fills, template: {kind: sequence, variants: [LDUR, RUDL, LUDR, RDUL]}}
+    triggers: [contour, fill]
+    wanted_by: [itg_tech, itg_stamina, sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {beginner: 4, easy: 8, medium: 8, hard: 16, challenge: 192}
+      provisional: true
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_candle_fast]
+    confidence: well_sourced
+    synthesis: true
+    sources: [galamoth_guide, pattern_for_dance_wiki, stamina_showcase_rules]
+    notes: "Recorded conflict: the wiki tells facing-forward players to avoid full staircases. Audiences are per profile, not per footing model, so the facing_forward override of sm_casual is not expressed here. The melodic-run trigger is synthesis."
+
+  - id: half_staircase
+    family: building_block
+    names: ["half staircase", "ping-pong"]
+    detect: {kind: sequence, variants: [LDR, LUR, RDL, RUL], min_snap: 4, provisional: true}
+    generate: {op: set_column, pass: P14_bodyflow, template: {kind: sequence, variants: [LDR, LUR, RDL, RUL]}}
+    triggers: [phrase, section_start]
+    wanted_by: [sm_casual, ddr]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [resolve_crossover]
+    confidence: partly_sourced
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "Under alternating footing these three arrows are a crossover, so the crossover entry's rule decides whether they may be written; under facing-forward footing one foot takes two of the panels."
+
+  - id: drill
+    family: building_block
+    names: [drill, trill, "mini-drill"]
+    detect: {kind: alternating_pair, min_notes: 5, min_snap: 8, provisional: false}
+    generate: {op: set_column, pass: P08_repeats, template: {kind: rule, rule: alternate, min_notes: 4}}
+    triggers: [ostinato]
+    wanted_by: [sm_casual, keyboard]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {beginner: 4, easy: 8, medium: 8, hard: 16, challenge: 192}
+      max_length: {easy: 4, medium: 8, hard: 16}
+      provisional: true
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [one_side_load]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide, pattern_for_dance_wiki, cosmovibe_glossary]
+    notes: "Counts from five alternating notes (wiki, sourced); 'typically 16ths' is read as 8ths or finer. Low slots are allow so a two-sound ostinato can be written as alternating quarter notes or a mini-drill; max_length holds Easy to four notes."
+
+  - id: jack
+    family: building_block
+    names: [jack, minijack, jackhammer]
+    detect: {kind: repeat, min_notes: 2, min_snap: 8, max_chord: 1, provisional: true}
+    generate: {op: set_column, pass: P08_repeats, template: {kind: rule, rule: repeat, "n": 2}}
+    triggers: [repeat_hit]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap:
+        default:     {beginner: 4, easy: 4, medium: 8, hard: 16, challenge: 16}
+        keyboard:    {beginner: 4, easy: 8, medium: 16, hard: 16, challenge: 192}
+      max_length:
+        default:     {beginner: 2, easy: 2, medium: 2, hard: 3, challenge: 4}
+        itg_stamina: {beginner: 2, easy: 2, medium: 2, hard: 2, challenge: 2}
+        keyboard:    {beginner: 2, easy: 3, medium: 4, hard: 8}
+      provisional: true
+    budget:
+      default:     {per_section: 2, per_100_notes: 4, provisional: true}
+      itg_stamina: {per_section: 1, per_100_notes: 2, provisional: true}
+      keyboard:    {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_long_jack]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, cosmovibe_jack, etterna_skillsets, osu_mania_criteria, pattern_for_dance_wiki]
+    notes: "Two or more notes on one panel with one foot (wiki, sourced). Only repeats at 8ths or finer are counted, so slow repeated arrows in low slots are not jacks; that speed floor and the pad length caps are provisional (jack length on pad is unsourced)."
+
+  - id: gallop
+    family: building_block
+    names: [gallop]
+    detect: {kind: pair, snaps: [12, 16, 24], min_gap_ratio: 2.0, provisional: true}
+    generate: {op: add, pass: P08_repeats, template: {kind: rule, rule: pair, snaps: [16, 12]}}
+    triggers: [pickup]
+    wanted_by: [ddr, sm_casual]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {medium: 16, hard: 16, challenge: 24}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [snap_consistency]
+    confidence: partly_sourced
+    synthesis: true
+    sources: [galamoth_guide, pattern_for_dance_wiki, beatspace_blog]
+    notes: "Mid levels up (16ths first appear around DDR level 5, often as gallops)."
+
+  - id: candle
+    family: building_block
+    names: [candle]
+    detect: {kind: events, events: [candle], span: same_foot}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget:
+      default:     {per_section: null, per_100_notes: 8, provisional: true}
+      sm_casual:   {per_section: null, per_100_notes: 6, provisional: true}
+      itg_stamina: {per_section: null, per_100_notes: 3, provisional: true}
+    hazards: [no_candle_fast]
+    confidence: partly_sourced
+    synthesis: true
+    sources: [galamoth_guide, pattern_for_dance_wiki]
+    notes: "A cost, not a feature: never created, allowed where it is slow. Candle tolerance is unsourced, so the per-100-notes budgets are provisional."
+
+  - id: stream
+    family: building_block
+    names: [stream, streamlet]
+    detect: {kind: run, snaps: [8, 16], min_measures: 1, max_chord: 1, break_on_repeat: true, provisional: false}
+    generate: {op: add, pass: P11_streams, template: {kind: rule, rule: run, snap: 16, min_measures: 1}}
+    triggers: [drive]
+    wanted_by: [itg_stamina, itg_tech, keyboard]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap:
+        default:     {medium: 8, hard: 16, challenge: 192}
+        itg_stamina: {medium: 16, hard: 16, challenge: 192}
+        keyboard:    {medium: 16, hard: 16, challenge: 192}
+      provisional: true
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [clean_entry_exit, no_candle_fast, no_crossover_fast]
+    confidence: well_sourced
+    synthesis: false
+    sources: [itg_guide, stamina_showcase_rules, galamoth_guide, pattern_for_dance_wiki, ziv_stepmaniax_thread]
+    notes: "The wiki counts a stream from one full measure of 8ths or 16ths, and a measure of 8ths is ordinary at Medium, so Medium is allow with max_snap 8: a 16th stream is a Hard and Challenge pattern. Enforce limits.max_snap (Bible.verdict) to get that."
+
+  - id: burst
+    family: building_block
+    names: [burst]
+    detect: {kind: run, snaps: [24, 32], min_notes: 4, max_beats: 4, max_chord: 1, break_on_repeat: false, provisional: true}
+    generate: {op: add, pass: P10_fills, template: {kind: rule, rule: run, snaps: [24, 32], max_beats: 2}}
+    triggers: [fill, drum_roll]
+    wanted_by: [itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+    budget:
+      default:     {per_section: 1, per_100_notes: 2, provisional: true}
+      itg_tech:    {per_section: 2, per_100_notes: 4, provisional: true}
+      itg_stamina: {per_section: 1, per_100_notes: 1, provisional: true}
+    hazards: [clean_entry_exit]
+    confidence: partly_sourced
+    synthesis: true
+    sources: [itg_wiki_tech_notation, stamina_showcase_rules]
+    notes: "Hard up. Burst frequency is unsourced; itg_stamina is the tightest budget."
+
+  # ============================================================================================
+  # flow and foot control (pad only)
+  # ============================================================================================
+  - id: crossover
+    family: flow
+    names: [crossover, "half crossover", "full crossover"]
+    detect: {kind: crossed_span, events: [crossover], unresolved_events: [doublestep, facing_away, jump_crossed]}
+    generate: {op: set_column, pass: P14_bodyflow, template: {kind: sequence, variants: [LDR, LUR, RDL, RUL]}}
+    triggers: [section_start, phrase]
+    wanted_by: [ddr, itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    limits:
+      max_snap:
+        default:     {easy: 4, medium: 8, hard: 16, challenge: 192}
+        ddr:         {medium: 8, hard: 16, challenge: 16}
+        sm_casual:   {easy: 4, medium: 4, hard: 8, challenge: 8}
+        itg_stamina: {easy: 4, medium: 8, hard: 8, challenge: 8}
+      provisional: true
+    budget:
+      default:     {per_section: 4, per_100_notes: 6, provisional: true}
+      ddr:         {per_section: 6, per_100_notes: 10, provisional: true}
+      itg_tech:    {per_section: 6, per_100_notes: 10, provisional: true}
+      itg_stamina: {per_section: 2, per_100_notes: 3, provisional: true}
+    hazards: [resolve_crossover, no_crossover_fast, no_crossover_on_exit, no_flip_into_jump, no_face_away]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, daiz_essay, ziv_difficulty_thread, itgmania_tech_discussion, pattern_for_dance_wiki]
+    notes: "Denied at Beginner everywhere. ddr follows the level-9 landmark (Medium up); the others follow the Galamoth guide (simple crossovers on quarter notes from Easy). sm_casual stays slow and itg_stamina keeps crossovers out of 16th streams through max_snap. Maximum consecutive crossovers is unsourced."
+
+  - id: crossover_sweep
+    family: flow
+    names: ["crossover sweep", sweep]
+    detect: {kind: sweep, anchors: [D, U], sides: [L, R], min_notes: 5, provisional: true}
+    generate: {op: set_column, pass: P14_bodyflow, template: {kind: sequence, variants: [LDRDL, RDLDR, LURUL, RULUR]}}
+    triggers: [phrase]
+    wanted_by: [ddr]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    limits:
+      max_snap:
+        default:     {medium: 8, hard: 8, challenge: 16}
+        sm_casual:   {hard: 4, challenge: 8}
+        itg_stamina: {hard: 8, challenge: 8}
+      provisional: true
+    budget: {per_section: 1, per_100_notes: null, provisional: true}
+    hazards: [resolve_crossover, no_crossover_fast, no_face_away]
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "'Where crossovers are allowed', one slot later for the crowds that only want simple ones (a sweep is a crossover there and back)."
+
+  - id: spin
+    family: flow
+    names: [spin, "full spin", "half-turn"]
+    detect: {kind: spin, min_turn_deg: 180, events: [spin, facing_away], provisional: false}
+    generate: {op: set_column, pass: P14_bodyflow, template: {kind: sequence, variants: [LDRUL, LURDL, RDLUR, RULDR]}}
+    triggers: [section_start]
+    wanted_by: [ddr]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 1, per_100_notes: null, per_song: 2, provisional: true}
+    hazards: [resolve_crossover, no_crossover_fast]
+    confidence: well_sourced
+    synthesis: true
+    sources: [galamoth_guide, ddr_community_advanced_patterns, pattern_for_dance_wiki, ziv_best_and_worst_thread, dance_dance_convolution_paper]
+    notes: "Challenge only, ddr only. 'A couple per song' is sourced (per_song: 2); one per section is provisional."
+
+  - id: doublestep
+    family: flow
+    names: [doublestep, "double step"]
+    detect: {kind: events, events: [doublestep, doublestep_marked], marked_events: [doublestep_marked], tolerated_events: [ff_repeat], include_tolerated: false, span: same_foot}
+    generate: {op: set_column, pass: P15_tech, signal: mine}
+    triggers: [tech_spot]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: marked_only, challenge: marked_only}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 1, per_100_notes: 1, provisional: true}
+    hazards: [needs_signal]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, ts4_rubric, stamina_showcase_rules, ffr_thread, itgmania_discussion_161, pattern_for_dance_wiki]
+    notes: "Never allow: marked_only for itg_tech at Hard and Challenge, deny elsewhere (the design says ddr never adds one). Under facing-forward footing one foot taking two panels in a row is normal stepping, not this pattern; set include_tolerated to count those too."
+
+  - id: footswitch
+    family: flow
+    names: [footswitch]
+    detect: {kind: events, events: [footswitch, footswitch_marked], marked_events: [footswitch_marked], span: other_foot}
+    generate: {op: set_column, pass: P15_tech, signal: mine, template: {kind: rule, rule: repeat, "n": 2, panels: [D, U], feet: alternate}}
+    triggers: [tech_spot]
+    wanted_by: [itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: marked_only, challenge: marked_only}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 2, per_100_notes: 3, provisional: true}
+    hazards: [needs_signal]
+    confidence: well_sourced
+    synthesis: false
+    sources: [itg_wiki_tech_notation, ddr_community_advanced_patterns, bblum_paper, itg_critique_essay]
+
+  - id: sideswitch
+    family: flow
+    names: [sideswitch]
+    detect: {kind: events, events: [sideswitch, sideswitch_marked], marked_events: [sideswitch_marked], span: other_foot}
+    generate: {op: set_column, pass: P15_tech, signal: mine, template: {kind: rule, rule: repeat, "n": 2, panels: [L, R], feet: alternate}}
+    triggers: [tech_spot]
+    wanted_by: [itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: marked_only, challenge: marked_only}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 1, per_100_notes: 2, provisional: true}
+    hazards: [needs_signal]
+    confidence: well_sourced
+    synthesis: false
+    sources: [itg_wiki_tech_notation, ddr_community_advanced_patterns, bblum_paper, itg_critique_essay]
+
+  - id: kickswitch
+    family: flow
+    names: [kickswitch]
+    detect: {kind: kickswitch, events: [doublestep, doublestep_marked], marked_events: [doublestep_marked], tolerated_events: [ff_repeat], include_tolerated: false}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: marked_only, challenge: marked_only}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 1, per_100_notes: 1, provisional: true}
+    hazards: [needs_signal]
+    confidence: well_sourced
+    synthesis: false
+    sources: [itg_wiki_tech_notation, ddr_community_advanced_patterns, bblum_paper, itg_critique_essay]
+    notes: "A doublestep onto the panel the other foot occupies. Measured, never created."
+
+  - id: bracket
+    family: flow
+    names: [bracket]
+    detect: {kind: events, events: [bracket], span: row}
+    generate: {op: add, pass: P15_tech, signal: hold, template: {kind: rule, rule: jump, shapes: ["L+D", "L+U", "D+R", "U+R"], one_foot: true}}
+    triggers: [tech_spot]
+    wanted_by: [itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: marked_only, challenge: marked_only}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 2, per_100_notes: 3, provisional: true}
+    hazards: [not_bracketable, needs_signal]
+    confidence: partly_sourced
+    synthesis: true
+    sources: [bblum_paper, itgmania_discussion_726, itg_critique_essay, pattern_for_dance_wiki]
+    notes: "Seen only when the profile's footing has brackets on (itg_tech)."
+
+  - id: sway
+    family: flow
+    names: [sway]
+    detect: {kind: facing_change, abrupt: false, min_deg: 30, min_rows: 2, max_gap_beats: 4, provisional: true}
+    generate: {op: set_column, pass: P14_bodyflow, pin: facing}
+    triggers: [phrase, section_start]
+    wanted_by: [ddr, itg_tech, sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [no_flip_into_jump, no_face_away]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+    notes: "The facing moves from one side to the other through square-on. The Bible says DDR strongly and that ITG-S cares less: wanted_by is every pad crowd but itg_stamina."
+
+  - id: reversal
+    family: flow
+    names: [reversal]
+    detect: {kind: facing_change, abrupt: true, min_deg: 30, min_rows: 2, min_turn_deg: 90, provisional: true}
+    generate: {op: set_column, pass: P14_bodyflow, pin: facing}
+    triggers: [phrase, section_start]
+    wanted_by: [ddr, itg_tech, sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [no_flip_into_jump, no_face_away]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+    notes: "The facing flips side within one step and stays there."
+
+  - id: mirrored_flow
+    family: flow
+    names: ["mirrored flow"]
+    detect: {kind: mirrored_facing, window_beats: [4, 8], min_rows: 4, min_match: 0.8, tol_deg: 20, min_deg: 30, provisional: true}
+    generate: {op: set_column, pass: P14_bodyflow, pin: same_as, transform: mirror}
+    triggers: [call_response]
+    wanted_by: [ddr, itg_tech, sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [no_flip_into_jump, no_face_away]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+
+  # ============================================================================================
+  # jumps and chords
+  # ============================================================================================
+  - id: jump
+    family: jump
+    names: [jump, air, double]
+    detect: {kind: chord, size: 2}
+    generate: {op: add, pass: P07_accents, template: {kind: rule, rule: jump, shapes: ["L+R", "U+D", "L+D", "L+U", "D+R", "U+R"]}}
+    triggers: [crash, accent, phrase_end]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      shapes: {beginner: ["L+R", "U+D"], easy: ["L+R", "U+D"]}
+      max_corner_share: {medium: 0.25}
+      provisional: true
+    budget:
+      default:     {per_section: null, per_100_notes: 15, provisional: true}
+      itg_tech:    {per_section: null, per_100_notes: 10, provisional: true}
+      itg_stamina: {per_section: null, per_100_notes: 4, provisional: true}
+      keyboard:    {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_step_next_to_jump, no_flip_into_jump]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, daiz_essay, ziv_difficulty_thread, ziv_worst_chart_thread, pattern_for_dance_wiki]
+    notes: "No corner jumps at Beginner and Easy (sourced); 'sparingly' at Medium is a quarter of the jumps (provisional). Jump share per section is unsourced."
+
+  - id: jump_neutral
+    family: jump
+    names: ["neutral jump"]
+    detect: {kind: chord, size: 2, shapes: ["L+R"]}
+    generate: {op: add, pass: P07_accents, template: {kind: rule, rule: jump, shapes: ["L+R"]}}
+    triggers: [crash, accent]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [no_step_next_to_jump]
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+
+  - id: pendulum
+    family: jump
+    names: [pendulum]
+    detect: {kind: pendulum, neutral: ["L+R"], left: [L, "L+D", "L+U"], right: [R, "D+R", "U+R"], min_rows: 4, min_snap: 2, provisional: true}
+    generate: {op: add, pass: P07_accents, template: {kind: sequence, variants: ["L+R L L+R R", "L+R R L+R L"]}}
+    triggers: [accent]
+    wanted_by: [ddr, sm_casual]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_flip_into_jump]
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "Difficulty is not stated; Medium up is inferred from the consecutive-jumps landmark (DDR level 6)."
+
+  - id: jump_cross
+    family: jump
+    names: ["cross jump", Sakuya]
+    detect: {kind: sequence, variants: ["L+R U+D L+R", "U+D L+R U+D"], min_snap: 2, provisional: true}
+    generate: {op: add, pass: P07_accents, template: {kind: sequence, variants: ["L+R U+D L+R"]}}
+    triggers: [accent]
+    wanted_by: [ddr]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_flip_into_jump]
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "Difficulty is not stated; Medium up is inferred from the consecutive-jumps landmark."
+
+  - id: jump_diagonal
+    family: jump
+    names: ["diagonal jump"]
+    detect: {kind: sequence, variants: ["L+D U+R", "U+R L+D", "L+U D+R", "D+R L+U"], min_snap: 2, provisional: true}
+    generate: {op: add, pass: P07_accents, template: {kind: sequence, variants: ["L+D U+R", "U+R L+D", "L+U D+R", "D+R L+U"]}}
+    triggers: [accent]
+    wanted_by: [ddr, sm_casual]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [no_flip_into_jump]
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "From the slot where corner jumps are allowed (Medium)."
+
+  - id: hand
+    family: jump
+    names: [hand, "triple chord"]
+    detect: {kind: chord, size: 3, count_held: false}
+    generate: {op: add, pass: P07_accents, template: {kind: sequence, variants: ["L+U+D", "L+U+R", "L+D+R", "U+D+R"]}}
+    triggers: [crash, accent]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [pattern_for_dance_wiki, itg_wikipedia, ziv_contest_rules]
+    notes: "Keyboard only: on pad the polisher never creates one. count_held: true would also count a jump struck while a third panel is held."
+
+  - id: quad
+    family: jump
+    names: [quad, box]
+    detect: {kind: chord, size: 4, count_held: false}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [pattern_for_dance_wiki]
+
+  - id: jumpstream
+    family: jump
+    names: [jumpstream]
+    detect: {kind: run, snaps: [16, 24], min_measures: 1, max_chord: 2, chord_size: 2, min_chords: 2, break_on_repeat: false, provisional: true}
+    generate: {op: add, pass: P11_streams, template: {kind: rule, rule: run, snap: 16, chord_size: 2, chord_share: 0.25}}
+    triggers: [drive]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [etterna_skillsets, strategywiki_terminology, cosmovibe_connotation, cosmovibe_jack, osu_mania_criteria]
+
+  - id: handstream
+    family: jump
+    names: [handstream]
+    detect: {kind: run, snaps: [16, 24], min_measures: 1, max_chord: 3, chord_size: 3, min_chords: 1, break_on_repeat: false, provisional: true}
+    generate: {op: add, pass: P11_streams, template: {kind: rule, rule: run, snap: 16, chord_size: 3, chord_share: 0.125}}
+    triggers: [drive]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [etterna_skillsets, strategywiki_terminology, cosmovibe_connotation, cosmovibe_jack, osu_mania_criteria]
+
+  - id: chordjack
+    family: jump
+    names: [chordjack]
+    detect: {kind: chord_repeat, min_chord: 2, min_shared: 1, min_rows: 3, min_snap: 8, provisional: true}
+    generate: {op: add, pass: P08_repeats, template: {kind: rule, rule: repeat, "n": 2, chord_size: 2}}
+    triggers: [repeat_hit]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [etterna_skillsets, strategywiki_terminology, cosmovibe_connotation, cosmovibe_jack, osu_mania_criteria]
+
+  # ============================================================================================
+  # holds, rolls and mines
+  # ============================================================================================
+  - id: hold
+    family: sustain
+    names: [hold, freeze]
+    detect: {kind: note_type, type: hold, min_length_beats: 0.5, provisional: true}
+    generate: {op: retype, pass: P05_holds, to: hold, length_from: cue.end, template: {kind: rule, rule: hold}}
+    triggers: [sustain, fade_out]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [free_foot_taps_only, no_crossover_on_exit, balance_hold_foot]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, daiz_essay, ziv_difficulty_thread, pattern_for_dance_wiki]
+    notes: "The minimum sustain that deserves a hold is unsourced (0.5 beats, provisional)."
+
+  - id: hold_fake
+    family: sustain
+    names: ["fake hold"]
+    detect: {kind: note_type, type: hold, max_length_beats: 0.5, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: true
+    sources: [pattern_for_dance_wiki]
+    notes: "A hold shorter than hold.detect.min_length_beats. Keep the two numbers equal."
+
+  - id: rail
+    family: sustain
+    names: [rail]
+    detect: {kind: note_type, type: hold, min_length_beats: 8, provisional: true}
+    generate: {op: retype, pass: P05_holds, to: hold, length_from: cue.end, template: {kind: rule, rule: hold, min_length_beats: 8}}
+    triggers: [fade_out, sustain]
+    wanted_by: [sm_casual]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [free_foot_taps_only, no_crossover_on_exit, balance_hold_foot]
+    confidence: thin
+    synthesis: false
+    sources: [pattern_for_dance_wiki]
+    notes: "'Very long' is read as two measures (provisional). A rail is counted as a hold too."
+
+  - id: rail_tricky
+    family: sustain
+    names: ["tricky rail"]
+    detect: {kind: rail_event, of: rail, events: [crossover, side_leave, held_foot_move, footswitch, sideswitch, spin, facing_away]}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [free_foot_taps_only]
+    confidence: thin
+    synthesis: false
+    sources: [pattern_for_dance_wiki]
+
+  - id: roll
+    family: sustain
+    names: [roll]
+    detect: {kind: note_type, type: roll}
+    generate: {op: retype, pass: P06_rolls, to: roll, length_from: cue.end, template: {kind: rule, rule: roll}}
+    triggers: [drum_roll]
+    wanted_by: [itg_tech, itg_stamina]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: 1, per_100_notes: 1, provisional: true}
+    hazards: [free_foot_taps_only, balance_hold_foot]
+    confidence: thin
+    synthesis: true
+    sources: [itg_wikipedia, ziv_contest_rules, pattern_for_dance_wiki]
+    notes: "ITG mid to high; DDR-style contests ban rolls."
+
+  - id: mine
+    family: sustain
+    names: [mine]
+    detect: {kind: note_type, type: mine, signal_events: [doublestep_marked, footswitch_marked, sideswitch_marked]}
+    generate: {op: add, pass: P16_mines, type: mine, template: {kind: rule, rule: mine}}
+    triggers: [cutoff, staccato]
+    wanted_by: [keyboard, itg_tech]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget:
+      default:     {per_section: 2, per_100_notes: 2, provisional: true}
+      itg_tech:    {per_section: 4, per_100_notes: 6, provisional: true}
+      itg_stamina: {per_section: 1, per_100_notes: 1, provisional: true}
+      keyboard:    {per_section: 4, per_100_notes: 6, provisional: true}
+    hazards: [mine_spacing]
+    confidence: well_sourced
+    synthesis: false
+    sources: [cosmovibe_mines, itg_wiki_tech_notation, ddr_freak_thread, galamoth_guide]
+    notes: "Denied at Beginner everywhere (synthesis in the Bible); Easy is denied too for the two crowds the Bible calls mixed or split (ddr, sm_casual), which is inferred."
+
+  - id: lift
+    family: sustain
+    names: [lift]
+    detect: {kind: note_type, type: lift}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [stepmania_forum_thread, ts4_rubric]
+    notes: "Off by default: never created; itg_tech tolerates what a chart already has at Hard and Challenge (Technical Showcase 4 allows them)."
+
+  - id: fake
+    family: sustain
+    names: [fake]
+    detect: {kind: note_type, type: fake}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [stepmania_forum_thread, ts4_rubric]
+    notes: "Off by default: never created; itg_tech tolerates what a chart already has at Hard and Challenge (Technical Showcase 4 allows them)."
+
+  - id: attack
+    family: sustain
+    names: [attack, "forced modifier"]
+    detect: {kind: none}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [stepmania_forum_thread, ts4_rubric]
+    notes: "Attacks are not note data: the detector always returns nothing. Off by default: never created; itg_tech tolerates what a chart already has at Hard and Challenge (Technical Showcase 4 allows them)."
+
+  # ============================================================================================
+  # rhythm and timing
+  # ============================================================================================
+  - id: simplify
+    family: rhythm
+    names: [simplification, quantization]
+    detect: {kind: simplified, window_beats: 4, min_notes: 2, min_onset_ratio: 1.5, min_aligned: 0.8, provisional: true}
+    generate: {op: pass, pass: P18_difficulty}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: [snap_consistency]
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, ts4_rubric, osu_mania_criteria]
+
+  - id: syncopation
+    family: rhythm
+    names: [syncopation]
+    detect: {kind: offbeat, snaps: [8, 16], need_onset: true}
+    generate: {op: pass, pass: P09_feel}
+    triggers: [syncopation]
+    audiences:
+      ddr:         {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {easy: 8, medium: 16, hard: 16, challenge: 192}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide, cosmovibe_groove]
+    notes: "Beginner is quarter notes only, so off-beat steps are denied there; 16th syncopation from Medium (sourced)."
+
+  - id: swing
+    family: rhythm
+    names: [swing, triplets, shuffle]
+    detect: {kind: snap_rows, snaps: [12, 24], max_gap_beats: 1.0}
+    generate: {op: pass, pass: P09_feel}
+    triggers: [swing]
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: deny, easy: deny, medium: allow, hard: allow, challenge: allow}
+    limits:
+      max_snap: {medium: 12, hard: 12, challenge: 192}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: [snap_consistency]
+    confidence: partly_sourced
+    synthesis: false
+    sources: [itg_wiki_note_values, cosmovibe_colour, osu_mania_criteria, beatspace_blog]
+    notes: "12ths from mid-level DDR, 24th runs at top levels."
+
+  - id: gimmick
+    family: rhythm
+    names: [gimmick, stop, "BPM change", "scroll trick"]
+    detect: {kind: timing, keys: [stops, delays, warps], max_bpms: 1}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: deny, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [daiz_essay, ffr_gimmick_thread, itg_wiki_gimmicks, steam_discussion, ziv_thread]
+    notes: "For measurement only: the polisher never edits timing data, so these rules cannot be enforced. Never at Beginner is synthesis in the Bible."
+
+  # ============================================================================================
+  # structure and form
+  # ============================================================================================
+  - id: consistency
+    family: structure
+    names: ["section consistency"]
+    detect: {kind: section_pairs, mode: matching, tolerance: section_repeat, grid_snap: 16, min_rows: 4}
+    generate: {op: pass, pass: P04_consistency}
+    triggers: [section_repeat]
+    wanted_by: [sm_casual, itg_stamina]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [galamoth_guide, stamina_showcase_rules]
+
+  - id: variation
+    family: structure
+    names: ["variation on repeats"]
+    detect: {kind: section_pairs, mode: varied, tolerance: section_repeat, grid_snap: 16, min_rows: 4, max_identity: 0.95, provisional: true}
+    generate: {op: pass, pass: P12_motifs}
+    triggers: [motif, blandness, budget_overrun]
+    wanted_by: [ddr]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay, ziv_best_and_worst_thread]
+
+  - id: rest
+    family: structure
+    names: [rest, silence, break]
+    detect: {kind: gap, min_beats: 4, min_silence_overlap: 0.5, provisional: true}
+    generate: {op: pass, pass: P01_rests}
+    triggers: [silence, dropout, intro_island, outro_stumble]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: true}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [daiz_essay, stamina_showcase_rules, osu_mania_criteria, pattern_for_dance_wiki]
+    notes: "'A few beats' is read as four from the end of one note to the next (provisional). How long a rest may run before it reads as a dead stretch is unsourced."
+
+  - id: waves
+    family: structure
+    names: [waves, recovery, "final run"]
+    detect: {kind: density_waves, block_measures: 4, min_change: 0.25, provisional: true}
+    generate: {op: pass, pass: P03_density}
+    triggers: [energy_level, build, drop]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [daiz_essay, osu_mania_criteria, stamina_showcase_rules]
+
+  - id: layer
+    family: structure
+    names: ["layer choice", layering]
+    detect: {kind: layer, min_share: 0.5, min_rows: 4, provisional: true}
+    generate: {op: pass, pass: P02_layer}
+    triggers: [overstep]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide, cosmovibe_layering, cosmovibe_groove, itch_io_comment]
+
+  - id: accent
+    family: structure
+    names: [accent, "consistent mapping"]
+    detect: {kind: accent_hits, min_chord: 2, kinds: [crash, hit, phrase_start, phrase_end], tolerance: accent}
+    generate: {op: pass, pass: P07_accents}
+    triggers: [crash, accent]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [cosmovibe_connotation, galamoth_guide]
+
+  - id: pitch
+    family: structure
+    names: ["pitch relevance"]
+    detect: {kind: contour, min_notes: 3, provisional: true}
+    generate: {op: pass, pass: P13_contour}
+    triggers: [contour]
+    wanted_by: [keyboard]
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: true
+    sources: [cosmovibe_pitch_relevance]
+    notes: "Native to keyboard; the pad use (direction of stairs and sweeps) is synthesis."
+
+  # ============================================================================================
+  # anti-patterns (checks; never created)
+  # ============================================================================================
+  - id: anti_doublestep
+    family: anti
+    names: ["unintended doublestep", "unresolved crossover"]
+    detect: {kind: flow_faults, events: [doublestep, side_leave], of: crossover}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [ts4_rubric, stamina_showcase_rules, galamoth_guide]
+    notes: "The table names ITG and SM; ddr is deny as well because the design never lets the polisher add a doublestep under any pad profile. Not applicable on keyboard."
+
+  - id: anti_ambiguity
+    family: anti
+    names: ["ambiguous footing", "unmarked tech"]
+    detect: {kind: ambiguity, events: [footswitch, sideswitch, bracket], signalled_by_hold: [bracket]}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide, bblum_paper]
+    notes: "The table names ITG and SM; ddr is deny as well (flow repair runs for every pad profile)."
+
+  - id: anti_overstep
+    family: anti
+    names: [overstep, "note with no sound"]
+    detect: {kind: unsupported_rows}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [osu_mania_criteria, tv_tropes_summary]
+
+  - id: anti_no_rest
+    family: anti
+    names: ["no rest"]
+    detect: {kind: no_gap, of: rest, min_chart_beats: 64, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+
+  - id: anti_layer_hop
+    family: anti
+    names: ["layer hopping"]
+    detect: {kind: layer_hop, bar_min_rows: 2, min_bars: 4, max_switch_share: 0.5, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [itch_io_comment, ziv_worst_chart_thread]
+
+  - id: anti_excess
+    family: anti
+    names: ["excess jumps, spins or bursts"]
+    detect: {kind: over_budget, ids: [jump, spin, burst], min_notes: 50, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [ziv_worst_chart_thread, stamina_showcase_rules]
+
+  - id: anti_gimmick
+    family: anti
+    names: ["unjustified gimmick"]
+    detect: {kind: unjustified_gimmick, of: gimmick, tol_beats: 1.0, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+
+  - id: anti_spike
+    family: anti
+    names: ["difficulty spike"]
+    detect: {kind: density_spike, window_beats: 4, neighbour_windows: 2, min_ratio: 2.0, min_notes: 8, min_energy_rise: 0.2, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: well_sourced
+    synthesis: false
+    sources: [osu_mania_criteria]
+
+  - id: anti_long_jack
+    family: anti
+    names: ["long jack on pad"]
+    detect: {kind: over_limit, of: jack, limit: max_length}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide]
+    notes: "The cap is jack.limits.max_length for the profile and slot."
+
+  - id: anti_same_thrice
+    family: anti
+    names: ["same chart three times"]
+    detect: {kind: motif_identity, min_occurrences: 3, min_identity: 1.0, min_rows: 2}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [daiz_essay]
+
+  - id: anti_candle_stream
+    family: anti
+    names: ["candles in a fast stream"]
+    detect: {kind: candles_in_run, snaps: [16, 24, 32], min_notes: 8, min_candles: 2, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide]
+
+  - id: anti_jump_neighbours
+    family: anti
+    names: ["steps crowding a jump"]
+    detect: {kind: jump_neighbours, max_gap_beats: 0.25, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [pattern_for_dance_wiki]
+
+  - id: anti_fake_difficulty
+    family: anti
+    names: ["fake difficulty"]
+    detect: {kind: offbeat_unsupported, min_snap: 8}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: partly_sourced
+    synthesis: false
+    sources: [galamoth_guide]
+
+  - id: anti_dump
+    family: anti
+    names: [dump]
+    detect: {kind: dump, window_beats: 4, min_notes_per_beat: 6, max_support: 0.5, provisional: true}
+    generate: {op: none}
+    triggers: []
+    audiences:
+      ddr:         {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_tech:    {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      itg_stamina: {beginner: allow, easy: allow, medium: allow, hard: allow, challenge: allow}
+      sm_casual:   {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+      keyboard:    {beginner: deny, easy: deny, medium: deny, hard: deny, challenge: deny}
+    budget: {per_section: null, per_100_notes: null, provisional: false}
+    hazards: []
+    confidence: thin
+    synthesis: false
+    sources: [tv_tropes_summary]
+
+tolerances:
+  flow_fault:      {}
+  silence:         {max_notes: 0}
+  dropout:         {max_density_ratio: 0.6}
+  overstep:        {}
+  energy_level:    {}
+  build:           {}
+  drop:            {clear_ticks: 24}
+  section_repeat:  {min_similarity: 0.75}
+  sustain:         {start_tol_ticks: 12, min_cover: 0.6}
+  fade_out:        {start_tol_ticks: 12, min_cover: 0.6}
+  drum_roll:       {start_tol_ticks: 12, min_cover: 0.6}
+  crash:           {tol_ticks: 0}
+  accent:          {tol_ticks: 0}
+  phrase_end:      {tol_ticks: 0}
+  repeat_hit:      {}
+  ostinato:        {}
+  pickup:          {}
+  swing:           {min_swung_share: 0.6}
+  syncopation:     {}
+  fill:            {min_rate_ratio: 0.6}
+  drive:           {min_fill: 0.85}
+  motif:           {min_match: 0.8}
+  contour:         {min_agree: 0.65}
+  phrase:          {tol_ticks: 48}
+  call_response:   {min_match: 0.6}
+  section_start:   {tol_ticks: 48}
+  tech_spot:       {}
+  cutoff:          {within_ticks: 48}
+  staccato:        {within_ticks: 48}
+  blandness:       {ngram: 4, max_repeat_share: 0.5, window_bars: 4}
+  budget_overrun:  {}
+  # A false start (the anti_orphan_island hazard and the intro_island cue). The chart begins at its
+  # first sustained phrase: phrase_rows rows within phrase_measures measures. Before that, at most
+  # max_rows rows followed by a gap are an island, unless a hold starting in them rings on for
+  # bridge_share of the gap. No edit may make or grow one where the gap is guard_gap_s seconds or
+  # guard_gap_measures measures. The rests pass takes one out of a base chart when the gap is
+  # clean_gap_s seconds and the island starts within opening_s seconds of the song; weight is what
+  # an island left in costs the score, in cue weights (a strong, sure cue is about 1).
+  # Every number here is from one play test (Dec 2026) and provisional.
+  intro_island:    {max_rows: 3, phrase_rows: 4, phrase_measures: 2, guard_gap_s: 3.5, guard_gap_measures: 2,
+                    clean_gap_s: 4.0, opening_s: 20.0, bridge_share: 0.5, weight: 3.0}
+  # A stumble in the outro (the outro_stumble cue). In the chart's last `measures` measures, a run of
+  # min_rows to max_rows rows no more than max_gap_ticks apart (12 = 16ths), with at least
+  # alone_ticks of nothing either side, where the song's energy is at or under max_energy and no
+  # detected drum fill plays. The rests pass takes out the notes off the 8th grid. weight is what
+  # one left in costs the score. From one play test (Dec 2026); provisional.
+  outro_stumble:   {measures: 2, min_rows: 2, max_rows: 3, max_gap_ticks: 12, alone_ticks: 24, max_energy: 0.5,
+                    weight: 0.5}
+  # The pad clean-ups of v0.3 (Dec 2026, from the play test of the v0.2.1 packs; every number provisional).
+  # fast_jack: one panel hit twice or more by single steps, faster than gates.hazard.jack_min_s.
+  # Three in a row always count; a pair is left alone where the song repeats a drum hit on the two
+  # steps and the detector is at least cue_confidence sure of it. weight is what each repeat left in
+  # costs the score, in cue weights.
+  fast_jack:       {cue_confidence: 0.7, weight: 0.5}
+  # stray_snap: a note value with nothing around it to make sense of it. A 12th or a 24th (snaps)
+  # that is not one of min_figure steps a triplet apart; where the song swings, a swung pair (the
+  # step and one on the beat right after or before it) is left alone unless its measure also holds
+  # 16ths. And a 16th closer than flam_s to a step on a quarter or an 8th, the two of them alone
+  # (sparse_gap_s of nothing on both sides), unless the pair comes round again as a gallop or the
+  # drums play the flam: a drum hit of flam_keep_strength on both steps (flam_drums: both). With
+  # flam_drums: sixteenth, one sound or drum hit of that strength on the 16th keeps the pair.
+  # No edit may make one.
+  stray_snap:      {snaps: [12, 24], min_figure: 3, flam_s: 0.13, sparse_gap_s: 0.28, flam_keep_strength: 0.5,
+                    flam_drums: both, weight: 0.3}
+  # jump_excess: the chart holds more than the jump budget for the profile and difficulty plus
+  # trigger_over (jump rows per 100 notes). The weakest jumps go back to single steps until it holds
+  # the budget plus target_over; cues are listed for spare_share more than that (spare_min at least)
+  # in case some cannot be taken. A jump within chain_ticks of the jump before it is in a chain.
+  jump_excess:     {trigger_over: 1.0, target_over: 0.5, chain_ticks: 48, spare_min: 2, spare_share: 0.5,
+                    weight: 0.3}
+  # pitched_min_confidence: how sure the pitch detector must be of a note for a step on that note's
+  # start to count as a step on a sound (the layer pass leaves such a step alone).
+  onset_align:     {tol_s: 0.035, min_strength: 0.15, min_confidence: 0.3, pitched_min_confidence: 0.5}
+
+# An intentional doublestep is the last resort among the tech patterns, whatever the file order.
+trigger_overrides:
+  default:
+    tech_spot: [footswitch, sideswitch, bracket, doublestep]

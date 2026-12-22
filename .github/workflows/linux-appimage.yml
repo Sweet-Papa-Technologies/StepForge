@@ -16,6 +16,8 @@ on:
       - "desktop/src-tauri/**"
       - "desktop/scripts/**"
       - "tools/beatforge/selftest.py"
+      - "tools/beatforge/polish_stage.py"
+      - "tools/polisher/**"
       - "requirements.txt"
       - ".github/workflows/linux-appimage.yml"
       - ".github/workflows/release.yml"

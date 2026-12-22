@@ -7,6 +7,7 @@ soundfile          # audio I/O (libsndfile); also imports WAV/MP3/FLAC/OGG witho
 simfile            # garcia/simfile — StepMania .sm/.ssc read+write
 onnxruntime        # StepForge Flow neural chart engine; no torch at runtime
 Pillow             # chart preview PNGs
+PyYAML             # StepForge Polisher (--polish): its config, profiles and Step Bible data
 
 # --- Optional, not bundled: requirements-optional.txt (matplotlib previews for
 #     the non-neural engines, Google auth for the AI Designer engine) ---

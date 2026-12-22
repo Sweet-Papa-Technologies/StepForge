@@ -22,6 +22,10 @@
 //!   StepForge --headless generate --track my_song --difficulties easy,hard
 //!   StepForge --headless generate --track my_song --difficulties easy,hard \
 //!       --style-preset itg_stamina --style-json '{"jump_share":0.12}'
+//!   StepForge --headless generate --track my_song --difficulties easy,hard \
+//!       --chart-model flow-v1.9 --polish-profile ddr     (Flow v1.9: model, then polisher)
+//!   StepForge --headless generate --track my_song --difficulties easy,hard \
+//!       --chart-model flow-v1.6                          (Classic: the model's chart as written)
 //!   StepForge --headless install  --base my_song --pack "My Mix"
 //!   StepForge --headless batch    --manifest mix.json [--force]
 
@@ -126,6 +130,15 @@ fn generate(app: &AppHandle, kv: &HashMap<String, String>, flags: &[String]) -> 
             options_json: kv.get("options-json").map(String::as_str),
             reanalyze,
             backend: kv.get("backend").map(String::as_str),
+            // `--chart-model flow-v1.9|flow-v1.6 [--polish-profile ddr]
+            // [--polish-stems demucs] [--polish-notes basic_pitch]`, as the
+            // Generate screen sends them. With no model named, `--polish`
+            // polishes and nothing is stamped.
+            chart_model: kv.get("chart-model").map(String::as_str),
+            polish: flags.iter().any(|f| f == "polish"),
+            polish_profile: kv.get("polish-profile").map(String::as_str),
+            polish_stems: kv.get("polish-stems").map(String::as_str),
+            polish_notes: kv.get("polish-notes").map(String::as_str),
             // The same probe-and-decide the GUI makes (cached, so a batch asks
             // once): an engine from before `--engine` gets the argv it knows.
             cli: crate::commands::cli_support_cached(app),
@@ -260,8 +273,11 @@ fn batch(app: &AppHandle, kv: &HashMap<String, String>, flags: &[String]) -> boo
         kv2.insert("track".to_string(), base.clone());
         kv2.insert("difficulties".to_string(), diffs.join(","));
         kv2.insert("target".to_string(), target.clone());
-        // The engine choice applies to the whole mix.
-        for key in ["engine", "style-preset", "style-json", "options-json"] {
+        // The engine, model and polish choices apply to the whole mix.
+        for key in [
+            "engine", "style-preset", "style-json", "options-json", "chart-model",
+            "polish-profile", "polish-stems", "polish-notes",
+        ] {
             if let Some(v) = kv.get(key) {
                 kv2.insert(key.to_string(), v.clone());
             }

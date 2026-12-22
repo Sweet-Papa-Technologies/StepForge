@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-from . import config
+from . import chart_model, config, polish_stage
 from .analyze import analyze_track, load_cached
 from .compute import make_backend
 from .validate import BeatmapError, parse_beatmap_py
@@ -276,12 +276,63 @@ def _decode_options(text: str | None):
         raise SystemExit(f"--options-json: {e}") from None
 
 
-def _stepforge_neural(a, tracks, diffs):
-    from .adapters.stepmania.neural import infer, pipeline
+def _neural_engine(a, tag="stepforge"):
+    """The engine for a neural command; a model that is not installed is one line."""
+    from .adapters.stepmania.neural import infer
     try:
-        engine = infer.StepManiaNeuralEngine(a.model_dir, int8=a.int8)
+        return infer.StepManiaNeuralEngine(a.model_dir, int8=getattr(a, "int8", False))
     except infer.ModelNotInstalled as e:
-        raise SystemExit(f"[stepforge] {e}") from None
+        raise SystemExit(f"[{tag}] {e}") from None
+
+
+def _chart_model(a):
+    """`--chart-model` as a `chart_model.ChartModel`, or None when it was not
+    given. The unpolished release and `--polish` cannot both be meant."""
+    model = chart_model.CHART_MODELS.get(getattr(a, "chart_model", None) or "")
+    if model is not None and not model.polish and getattr(a, "polish", False):
+        raise SystemExit(f"[stepforge] --chart-model {model.id} is the model's chart as it wrote "
+                         f"it; drop --polish, or ask for --chart-model {chart_model.DEFAULT.id}")
+    return model
+
+
+def _polish_export(a, tid, r):
+    """What follows an export. `--polish` (and `--chart-model flow-v1.9`, which
+    asks for it): the optional last stage, the StepForge Polisher over the song
+    folder that was just exported, in place (polish_stage.py). It prints its
+    own progress and never fails the export. `--chart-model`: the folder is
+    stamped with the release that made it (chart_model.py), v1.9 only once
+    the polished charts are in it, and before the report and the previews are
+    written again: a run killed there leaves polished charts that say so."""
+    model = _chart_model(a)
+    folder = config.REPO_ROOT / r["out"]
+    stamp = model is not None
+    if stamp:
+        other = chart_model.base_model_of(r)
+        if other:
+            stamp = False
+            print(f"[stepforge] {tid}: --chart-model {model.id} names "
+                  f"{chart_model.BASE.label}, and this chart is from {other}; "
+                  f"its credit is left as the engine wrote it", flush=True)
+            chart_model.record(folder, model, None)
+        else:
+            chart_model.stamp_folder(folder, chart_model.BASE)
+            chart_model.record(folder, model, chart_model.BASE)
+    if getattr(a, "polish", False) or (model is not None and model.polish):
+        follow = getattr(a, "polish_sliders", polish_stage.SLIDERS[0]) == "follow"
+        def polished():
+            if stamp and model.polish:
+                chart_model.stamp_folder(folder, model)
+                chart_model.record(folder, model, model)
+
+        polish_stage.polish_song_folder(folder, tid, profile=a.polish_profile,
+                                        stems=a.polish_stems, notes=a.polish_notes,
+                                        sliders=polish_stage.sliders_of(r) if follow else None,
+                                        on_polished=polished)
+
+
+def _stepforge_neural(a, tracks, diffs):
+    from .adapters.stepmania.neural import pipeline
+    engine = _neural_engine(a)
     overrides = _style_overrides(a.style_json)
     decode = _decode_options(a.options_json)
     opts = _opts(a)
@@ -295,6 +346,7 @@ def _stepforge_neural(a, tracks, diffs):
         cs = " ".join(f"{s}:{i['notes']}n/m{i['meter']}/gates{all(i['metrics']['gates'].values())}"
                       for s, i in r["charts"].items())
         print(f"[stepforge] {tid} ({r['mode']}, mono={r['meter_monotonic']}) -> {r['out']}  [{cs}]")
+        _polish_export(a, tid, r)
 
 
 def cmd_stepforge(a):
@@ -310,6 +362,7 @@ def cmd_stepforge(a):
     if bad:
         raise SystemExit(f"unknown difficulty {', '.join(bad)} "
                          f"(choose from {', '.join(ALL_DIFFICULTIES)})")
+    _chart_model(a)                   # refuse a contradiction before anything is charted
     engine = resolve_engine(a.engine, a.deterministic, a.model_dir)
     if engine == "neural":
         return _stepforge_neural(a, tracks, diffs)
@@ -324,6 +377,7 @@ def cmd_stepforge(a):
         cs = " ".join(f"{s}:{i['notes']}n/m{i['meter']}/gates{all(i['metrics']['gates'].values())}"
                       for s, i in r["charts"].items())
         print(f"[stepforge] {tid} ({r['mode']}, mono={r['meter_monotonic']}) -> {r['out']}  [{cs}]")
+        _polish_export(a, tid, r)
 
 
 def cmd_stepforge_inpaint(a):
@@ -537,6 +591,35 @@ def build_parser():
                     help="who writes the chart (default: auto — neural when its weights "
                          "are installed, else llm; env: BEATFORGE_ENGINE)")
     neural_flags(sf)
+    sf.add_argument("--chart-model", dest="chart_model", choices=tuple(chart_model.CHART_MODELS),
+                    help="the StepForge Flow release to chart with, stamped on the charts so "
+                         "players can tell them apart: flow-v1.9 is the Flow v1.6 model "
+                         "followed by the StepForge Polisher (it implies --polish; the "
+                         "--polish-* flags say how), flow-v1.6 is the model's chart exactly as "
+                         "it wrote it. Not given: nothing is stamped, and --polish alone "
+                         "decides whether the polisher runs")
+    sf.add_argument("--polish", action="store_true",
+                    help="after the export, polish the charts in place with the StepForge "
+                         "Polisher (any engine). The exported chart is kept in "
+                         "<song folder>/polisher/base; the report is "
+                         "<song folder>/polisher/report.html. A polish that fails leaves "
+                         "the exported chart as it is")
+    sf.add_argument("--polish-profile", dest="polish_profile", choices=polish_stage.PROFILES,
+                    default=polish_stage.PROFILES[0],
+                    help="polish: whose taste to polish for (default: sm_casual)")
+    sf.add_argument("--polish-stems", dest="polish_stems", choices=polish_stage.STEMS,
+                    default="off",
+                    help="polish: separate the song into stems first (default: off, the "
+                         "DSP analysis; demucs is an optional install)")
+    sf.add_argument("--polish-notes", dest="polish_notes", choices=polish_stage.NOTES,
+                    default="off",
+                    help="polish: transcribe the notes played (default: off; basic_pitch "
+                         "is an optional install)")
+    sf.add_argument("--polish-sliders", dest="polish_sliders", choices=polish_stage.SLIDERS,
+                    default=polish_stage.SLIDERS[0],
+                    help="polish: follow hands the polisher the sliders the charts were made "
+                         "with, so it works to them (default); ignore polishes to the "
+                         "profile's own budgets whatever was asked")
 
     ip = sub.add_parser("stepforge-inpaint",
                         help="re-roll a bar range of an existing neural chart in place")

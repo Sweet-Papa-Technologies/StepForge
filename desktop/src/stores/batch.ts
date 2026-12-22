@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { api } from "../lib/api";
 import { useEngine } from "./engine";
 import type { ChartEngine, Track } from "../lib/types";
+import type { PolishRequest } from "../lib/polish";
 
 /** One "generate every track" run. A store rather than component state so it
  *  keeps going, and stays visible, when the user leaves the Library. */
@@ -38,6 +39,9 @@ export const useBatch = defineStore("batch", {
       stylePreset?: string | null;
       styleJson?: string | null;
       optionsJson?: string | null;
+      /** The model (and its polish) as saved on the Generate screen; absent =
+       *  no model named, nothing polished. */
+      polish?: PolishRequest;
       pack?: string;
       install?: boolean;
     }) {
@@ -64,6 +68,7 @@ export const useBatch = defineStore("batch", {
               stylePreset: opts.engine === "neural" ? opts.stylePreset : undefined,
               styleJson: opts.engine === "neural" ? opts.styleJson : undefined,
               optionsJson: opts.engine === "neural" ? opts.optionsJson : undefined,
+              ...(opts.polish ?? { polish: false }),
             });
             await new Promise<void>((resolve) => {
               const tick = window.setInterval(() => {

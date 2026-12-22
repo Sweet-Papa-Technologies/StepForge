@@ -156,6 +156,16 @@ export interface Settings {
   /** Decoder options set on the Generate screen (lib/decodeOptions): a cap on
    *  the subdivision, Stream mode, no crossovers. Absent key = the default. */
   neuralOptions: DecodeOptions;
+  /** The StepForge Flow release that charts a song: one of `CHART_MODELS`
+   *  (lib/polish). `flow-v1.9`, the default, is the Flow v1.6 model followed
+   *  by the StepForge Polisher; `flow-v1.6` is the model's chart as written. */
+  chartModel: string;
+  /** Flow v1.9 only. Whose taste to polish for: one of `POLISH_PROFILES`
+   *  (sm_casual, ddr, …). */
+  polishProfile: string;
+  /** What the polisher listens with: one of `POLISH_BACKENDS` (dsp | stems |
+   *  stems_notes). `dsp` needs nothing installed. */
+  polishBackend: string;
   /** The pack last filed under in the Library; offered for the next song. */
   lastPack: string;
 }
@@ -359,6 +369,19 @@ export interface ResultSet {
 export interface Gate {
   name: string;
   pass: boolean;
+  /** The limit in words, when the gate was judged by the profile the chart
+   *  was polished to (Flow v1.9) and not by the generator's own limits. */
+  rule?: string;
+  /** One line per reason it failed, with where in the song; [] when it passed. */
+  why?: string[];
+}
+
+/** Which rulebook judged a polished chart's held-note and pad-flow gates. */
+export interface GateRules {
+  /** The polisher profile the chart was polished to. */
+  profile: string;
+  /** The Step Bible data version, if the engine said. */
+  bible: string | null;
 }
 
 export interface ResultDetail {
@@ -370,6 +393,9 @@ export interface ResultDetail {
   criticSummary: string | null;
   humanReview: boolean;
   gates: Gate[];
+  /** Set when two of the gates are the polisher profile's (a Flow v1.9 chart);
+   *  null or absent when every gate is the generator's own. */
+  gateRules?: GateRules | null;
   metrics: Record<string, any> | null;
   notes: number | null;
   designNotes: string | null;
@@ -380,6 +406,34 @@ export interface ResultDetail {
   outDir: string;
   extra: Record<string, any> | null;
   attempts?: number;
+  /** The StepForge Polisher's report for this song folder. Null (or absent)
+   *  when the charts were not polished, or were exported again since the
+   *  report was written. */
+  polish?: PolishSummary | null;
+  /** The release the charts are stamped as (`report.json` `chart_model`):
+   *  `label` is what a player sees on the song wheel. Null for a folder made
+   *  before the model choice, or by another engine. */
+  chartModel?: { asked: string | null; id: string | null; label: string | null; polished: boolean } | null;
+}
+
+/** What `get_result` says about a polished song folder: where the report is,
+ *  how many edits each difficulty took, and whether the numbers and previews
+ *  on screen are the polished chart's. */
+export interface PolishSummary {
+  /** Absolute path of `polisher/report.html`. */
+  report: string;
+  profile: string | null;
+  /** The polisher's version, when the engine recorded it. */
+  polisher?: string | null;
+  charts: Array<{ slot: string | null; status: string | null; editsAccepted: number | null }>;
+  /** Is the difficulty on screen still the chart the polisher wrote? False
+   *  once a section of it was re-rolled: that range is the model's again. */
+  thisChart: boolean;
+  /** Were this difficulty's counters, gates and previews written again from
+   *  the polished chart? False for an engine from before it did that, and
+   *  for a chart it could not re-read: they then describe the chart before
+   *  the polish. */
+  refreshed: boolean;
 }
 
 export interface LogEvent {

@@ -1,0 +1,39 @@
+# itg_tech — ITG technical play. Footswitches, sideswitches, brackets and intentional doublesteps
+# are allowed only when marked (a mine or hold signals them).
+id: itg_tech
+name: ITG tech
+footing:
+  model: alternating
+  brackets: true
+passes:
+  P06_rolls: {state: "on"}
+  P11_streams: {state: "on", min_slot: hard, window_margin_notes: 4}
+  P14_bodyflow: {state: "on", strength: full}
+  P16_mines: {state: "off"}
+  # v0.2.1: the two hits of a switch may be 0.15 s apart (0.18 elsewhere). On the benchmark songs 52 of
+  # 58 tech spots are 8ths at 168 to 196 BPM, 0.15 to 0.18 s apart, and the pass never saw them.
+  P15_tech: {state: "on", allow_add: true, min_gap_s: 0.15}
+gates:
+  hazard:
+    jump_neighbour_ticks: {beginner: 48, easy: 48, medium: 12, hard: 0, challenge: 0}
+  confidence:
+    # The DSP drum reading puts the two hits of a tech spot and the strokes of a drum roll at 0.33 to
+    # 0.45, under the general floor of 0.5, so the tech and roll passes never saw a cue. On 13 songs
+    # the tech spots read 0.33 and up or 0.25 and down with nothing between: 0.33 keeps the first group.
+    dsp_floors: {tech_spot: 0.33, drum_roll: 0.38}
+cues:
+  # Tech spots are few (about two a chart), so their rank among themselves says little: they are
+  # not held to the strength floor. The rest of the list is the default.
+  no_strength_floor: [flow_fault, overstep, blandness, budget_overrun, intro_island, outro_stumble, silence,
+                      section_repeat, tech_spot, fast_jack, stray_snap, jump_excess]
+  # A quick repeat on one panel is tech here (a jack, a footswitch): not cleaned up as it is for the
+  # other pad profiles (v0.3). Jump jacks are hard faults in every pad profile.
+  fast_jacks: "off"
+weights:
+  # v0.3, the owner's call after the v0.2.1 what-if run: at the default of 1.5 the tech pass wrote
+  # next to nothing, because every panel it changes counts as distance.
+  distance: 0.4
+# Jump rows per 100 notes, by difficulty: the median of 480 human-made charts (see sm_casual.yaml).
+budgets:
+  jump: {per_100_notes: {beginner: 4, easy: 5, medium: 7, hard: 7.5, challenge: 8}}
+  jack: {per_section: 1, per_100_notes: 2}

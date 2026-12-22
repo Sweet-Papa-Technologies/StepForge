@@ -2,13 +2,16 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useLibrary } from "../stores/library";
-import { useEngine, GEN_STAGES } from "../stores/engine";
+import { useEngine, GEN_STAGES, genStages } from "../stores/engine";
 import { useSettings } from "../stores/settings";
 import { useNeural } from "../stores/neural";
 import { neuralProblem } from "../lib/engineProblems";
 import { api } from "../lib/api";
 import type { ChartEngine, NeuralStyleField, Target } from "../lib/types";
 import { cleanOptions, optionsJson } from "../lib/decodeOptions";
+import {
+  CHART_MODELS, POLISH_BACKENDS, POLISH_PROFILES, chartModelOf, polishBackend, polishRequest,
+} from "../lib/polish";
 import StagePipeline from "../components/StagePipeline.vue";
 import RhythmOptions from "../components/RhythmOptions.vue";
 import EngineBanner from "../components/EngineBanner.vue";
@@ -189,6 +192,43 @@ function deleteUserPreset(name: string) {
   void settings.save();
 }
 
+// --- The model: Flow v1.9 (the v1.6 model, then the polisher) or v1.6 ------- //
+/** The release the saved choice resolves to. Flow v1.9 unless Classic is picked. */
+const model = computed(() => chartModelOf(settings.value.chartModel));
+/** Does this run end with the polish stage? Only the StepMania target has one. */
+const polished = computed(() => model.value.polish && target.value === "stepforge");
+function pickModel(key: string) {
+  settings.value.chartModel = key;
+  void settings.save();
+}
+
+/** A style slider that needs a word of warning. Streams: from 45% up the
+ *  engine writes Hard and Challenge in Stream mode (STREAM_ROUTE_MIN_SHARE). */
+const STYLE_HINTS: Record<string, { tip: string; from: number; note: string }> = {
+  stream_share: {
+    tip: "Streams: how much of the chart is runs of 16th notes. High values produce stamina-grade 16th runs.",
+    from: 0.45,
+    note: "From 45% up, Hard and Challenge are written as long 16th-note runs with real breaks: stamina-grade charts.",
+  },
+};
+function styleTip(f: NeuralStyleField) {
+  return STYLE_HINTS[f.key]?.tip ?? `Tick to set ${f.label} yourself`;
+}
+/** The warning itself, once the slider is set high enough for it to apply. */
+function styleNote(f: NeuralStyleField) {
+  const h = STYLE_HINTS[f.key];
+  return h && styleIsSet(f.key) && styleValue(f) >= h.from ? h.note : null;
+}
+
+/** The backend the saved choice resolves to, for its explanation. */
+const polishBackendChoice = computed(
+  () => POLISH_BACKENDS.find((b) => b.key === polishBackend(settings.value.polishBackend)) ?? POLISH_BACKENDS[0],
+);
+function pickPolishBackend(key: string) {
+  settings.value.polishBackend = key;
+  void settings.save();
+}
+
 /** Why a neural run cannot start, if it cannot — with the real cause, so an
  *  engine that failed to start is never described as an old one. */
 const neuralIssue = computed(() => (isNeural.value ? neuralProblem(neural.status) : null));
@@ -258,6 +298,8 @@ async function generate() {
     stylePreset: isNeural.value ? activePreset.value : undefined,
     styleJson: isNeural.value ? styleJson.value : undefined,
     optionsJson: isNeural.value ? decodeJson.value : undefined,
+    // The model: which Flow release, and with it the polish stage.
+    ...(target.value === "stepforge" ? polishRequest(settings.value) : { polish: false }),
   });
   jobId.value = j.id;
 }
@@ -276,11 +318,28 @@ const consoleLines = computed(() => {
   return l.length > 200 ? l.slice(-200) : l;
 });
 
+/** The stages shown: those of the run on screen, or before one has started,
+ *  of the run the Generate button would start. */
+const stages = computed(() =>
+  genStages(job.value ? job.value.polish : polished.value),
+);
+
 const stageDetails = computed<Record<number, string>>(() => {
   const j = job.value;
   if (!j) return {};
   const last = [...j.lines].reverse().find((l) => l.stream === "stdout" && l.line.trim());
-  return last ? { [Math.min(j.stage, GEN_STAGES.length - 1)]: last.line.trim() } : {};
+  return last ? { [Math.min(j.stage, stages.value.length - 1)]: last.line.trim() } : {};
+});
+
+/** A run that finished and was asked to polish, but whose charts are not
+ *  polished: the engine's own reason, or that it never ran the stage at all. */
+const polishNote = computed(() => {
+  const j = job.value;
+  if (!j?.polish || j.running || !j.success || j.stage > GEN_STAGES.length) return null;
+  return (
+    j.polishIssue ??
+    "The engine did not run the polish stage. It may be older than this app: update or reinstall the engine."
+  );
 });
 
 onMounted(async () => {
@@ -373,6 +432,34 @@ onMounted(async () => {
         </div>
 
         <div class="space-y-3 bg-surface-container p-4 rounded-xl border border-outline-variant">
+          <!-- The model: Flow v1.9 unless Classic is picked. -->
+          <div v-if="target === 'stepforge'" class="pb-3 mb-1 border-b border-outline-variant">
+            <span id="chart-model" class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Model</span>
+            <div
+              role="group"
+              aria-labelledby="chart-model"
+              class="flex items-center gap-1 bg-surface p-1 rounded-lg border border-outline-variant"
+            >
+              <button
+                v-for="m in CHART_MODELS"
+                :key="m.key"
+                type="button"
+                class="flex-1 py-2 rounded-md font-label-mono text-label-mono whitespace-nowrap transition-colors"
+                :class="model.key === m.key ? 'bg-surface-container-high text-on-surface border border-outline-variant' : 'text-on-surface-variant hover:text-on-surface'"
+                :aria-pressed="model.key === m.key"
+                :title="m.hint"
+                @click="pickModel(m.key)"
+              >
+                {{ m.label }}
+              </button>
+            </div>
+            <p class="text-[11px] text-on-surface-variant mt-2">
+              {{ model.hint }}
+              Charts are stamped <span class="font-label-mono text-on-surface">{{ model.name }}</span>, so you can tell the
+              two apart in ITGmania.
+            </p>
+          </div>
+
           <label class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Chart style</label>
           <div v-if="ENGINES.length > 1" class="flex items-center gap-1 bg-surface p-1 rounded-lg border border-outline-variant">
             <button
@@ -488,8 +575,8 @@ onMounted(async () => {
             <div v-if="neural.fields.length">
               <label class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Style sliders</label>
               <div class="space-y-1.5">
-                <div v-for="f in neural.fields" :key="f.key" class="flex items-center gap-3">
-                  <label class="flex items-center gap-2 w-36 shrink-0 cursor-pointer" :title="`Tick to set ${f.label} yourself`">
+                <div v-for="f in neural.fields" :key="f.key" class="flex flex-wrap items-center gap-x-3">
+                  <label class="flex items-center gap-2 w-36 shrink-0 cursor-pointer" :title="styleTip(f)">
                     <input
                       type="checkbox"
                       class="accent-[#bc13fe] cursor-pointer"
@@ -497,6 +584,11 @@ onMounted(async () => {
                       @change="toggleStyle(f, ($event.target as HTMLInputElement).checked)"
                     />
                     <span class="font-body-md text-[13px] truncate" :class="styleIsSet(f.key) ? 'text-on-surface' : 'text-on-surface-variant'">{{ f.label }}</span>
+                    <span
+                      v-if="STYLE_HINTS[f.key]"
+                      class="material-symbols-outlined text-[14px] text-on-surface-variant"
+                      aria-hidden="true"
+                    >info</span>
                   </label>
                   <input
                     type="range"
@@ -507,12 +599,16 @@ onMounted(async () => {
                     :value="styleValue(f)"
                     :disabled="!styleIsSet(f.key)"
                     :aria-label="f.label"
+                    :title="STYLE_HINTS[f.key]?.tip"
                     @input="setStyle(f, ($event.target as HTMLInputElement).value)"
                     @change="settings.save()"
                   />
                   <span class="w-12 shrink-0 text-right font-label-mono text-[11px]" :class="styleIsSet(f.key) ? 'text-on-surface' : 'text-on-surface-variant'">
                     {{ styleIsSet(f.key) ? styleLabel(f, styleValue(f)) : "auto" }}
                   </span>
+                  <p v-if="styleNote(f)" class="basis-full pl-[9.75rem] text-[11px] text-tertiary-fixed-dim" role="note">
+                    {{ styleNote(f) }}
+                  </p>
                 </div>
               </div>
               <p class="text-[11px] text-on-surface-variant mt-2">
@@ -525,6 +621,60 @@ onMounted(async () => {
           <p class="text-[11px] text-on-surface-variant pt-3">
             StepForge Flow runs on this computer: no account, no network, no cost.
           </p>
+        </div>
+
+        <!-- The Polisher: the second half of Flow v1.9. Not part of Classic. -->
+        <div v-if="target === 'stepforge'" class="space-y-3 bg-surface-container p-4 rounded-xl border border-outline-variant">
+          <span class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Polisher</span>
+          <p v-if="polished" class="text-[11px] text-on-surface-variant">
+            Part of Flow v1.9: a second pass listens to the song again and edits each chart to follow it more closely
+            (accents, fills, held notes, repeated phrases), working to the sliders you set above. The chart as generated
+            is kept beside the polished one, and a report lists every change. Usually adds a few seconds a song.
+          </p>
+          <p v-else class="text-[11px] text-on-surface-variant">
+            Not used by Flow v1.6 — Classic: the charts are the model's, exactly as it writes them. Pick
+            <button type="button" class="underline hover:text-on-surface" @click="pickModel(CHART_MODELS[0].key)">Flow v1.9</button>
+            to polish them.
+          </p>
+          <div v-if="polished" class="space-y-3 pt-1">
+            <div>
+              <label for="polish-profile" class="block text-[11px] text-on-surface-variant mb-1">Polish for</label>
+              <select
+                id="polish-profile"
+                v-model="settings.value.polishProfile"
+                class="w-full bg-surface-container-lowest border border-outline-variant text-on-surface rounded-lg p-3 font-body-md focus:border-secondary outline-none"
+                @change="settings.save()"
+              >
+                <option v-for="p in POLISH_PROFILES" :key="p.key" :value="p.key">{{ p.label }}</option>
+              </select>
+            </div>
+            <div>
+              <span id="polish-backend" class="block text-[11px] text-on-surface-variant mb-1">Listens with</span>
+              <div
+                role="group"
+                aria-labelledby="polish-backend"
+                class="flex items-center gap-1 bg-surface p-1 rounded-lg border border-outline-variant"
+              >
+                <button
+                  v-for="b in POLISH_BACKENDS"
+                  :key="b.key"
+                  type="button"
+                  class="flex-1 py-1.5 rounded-md font-label-mono text-[11px] whitespace-nowrap transition-colors"
+                  :class="polishBackendChoice.key === b.key ? 'bg-surface-container-high text-on-surface border border-outline-variant' : 'text-on-surface-variant hover:text-on-surface'"
+                  :aria-pressed="polishBackendChoice.key === b.key"
+                  @click="pickPolishBackend(b.key)"
+                >
+                  {{ b.label }}
+                </button>
+              </div>
+              <p class="text-[11px] text-on-surface-variant mt-1">
+                {{ polishBackendChoice.hint }}
+                <template v-if="polishBackendChoice.key !== 'dsp'">
+                  If it is missing, the charts are left as generated and the log says what to install.
+                </template>
+              </p>
+            </div>
+          </div>
         </div>
 
         <div class="mt-auto space-y-4 pt-4">
@@ -576,10 +726,17 @@ onMounted(async () => {
       </header>
 
       <div class="p-margin-desktop flex-1 overflow-y-auto flex flex-col gap-6 min-h-0">
-        <StagePipeline :stages="GEN_STAGES" :current="job?.stage ?? 0" :running="running" :details="stageDetails" />
+        <StagePipeline :stages="stages" :current="job?.stage ?? 0" :running="running" :details="stageDetails" />
 
         <div v-if="failure" class="rounded-lg border border-error/40 bg-error-container/20 p-3 text-error text-[12px] font-label-mono whitespace-pre-wrap">
           {{ failure }}
+        </div>
+        <div
+          v-else-if="polishNote"
+          class="rounded-lg border border-tertiary-container/40 bg-tertiary-container/20 p-3 text-tertiary-fixed-dim text-[12px] font-label-mono break-words"
+        >
+          The charts were generated but not polished: they are Flow v1.6 charts, and are stamped as such.
+          {{ polishNote }}
         </div>
 
         <div class="mt-auto rounded-xl bg-[#0a0a0c] border border-outline-variant p-4 font-label-mono text-label-mono flex flex-col min-h-[220px] max-h-[45vh]">

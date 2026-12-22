@@ -7,7 +7,8 @@ everything it needs so users install nothing else:
     desktop/src-tauri/runtime/
       python/   a self-contained CPython (python-build-standalone) with the
                 engine's packages installed into it
-      engine/   tools/beatforge, requirements.txt, package.json,
+      engine/   tools/beatforge, tools/polisher (the optional polish stage and
+                its data files), requirements.txt, package.json,
                 models/stepforge_flow (the neural model), ENGINE_VERSION
 
 The release config (`src-tauri/tauri.release.conf.json`) bundles that folder as
@@ -311,6 +312,10 @@ def audit_native(py_root: Path, triple: str) -> None:
 def copy_engine(dest: Path, version: str, model_dir: Path | None = None) -> None:
     ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache", "tests", "*.pyc")
     shutil.copytree(REPO / "tools" / "beatforge", dest / "tools" / "beatforge", ignore=ignore)
+    # The polish stage (`stepforge --polish`) is its own package beside the
+    # engine, imported by it. Everything under it ships, data files included:
+    # the config defaults, the profiles and the Step Bible are .yaml/.json.
+    shutil.copytree(REPO / "tools" / "polisher", dest / "tools" / "polisher", ignore=ignore)
     for f in ("requirements.txt", "package.json"):
         shutil.copy2(REPO / f, dest / f)
     # a candidate model can be staged for a local test build without

@@ -1,0 +1,391 @@
+# Built-in defaults of the StepForge Polisher (design: Configuration and module switches).
+# Settings resolve in this order, later wins: this file, the profile file, the config file,
+# command-line flags. Every number here is provisional until chart data or play tests say otherwise.
+
+profile: sm_casual
+seed: 1
+bible: step_bible.yaml
+preset: dsp_full
+genre: null
+
+backends:
+  stems: "off"          # off | demucs
+  notes: "off"          # off | basic_pitch
+
+loop:
+  max_rounds: 3
+  window_margin_notes: 2      # notes either side of a window the selector may re-select
+  tail_rows: 6                # fixed rows after a window that the footing is checked through
+  max_candidates: 3           # candidates a pass may propose per cue
+  close_after_rejects: 2      # a cue rejected by the same gate this often is closed
+  min_gain: 0.0001            # an edit is kept only when the score rises by more than this
+
+output:
+  keep_base_chart: true
+  write_sibling: true              # a song with both .ssc and .sm gets the same polished charts in each
+  write_report: true
+  write_maps: true
+
+# ---- how a body reads the pad -------------------------------------------------------------------
+# One block per footing model. A profile picks one with `footing.model` and may override costs.
+footing_models:
+  alternating:
+    reset_after_s: 0.9          # after a gap this long either foot may start
+    brackets: false
+    hard_faults: [doublestep, held_foot_move, jump_crossed, facing_away, jump_jack]
+    costs:
+      travel: 0.3               # per panel-width a foot moves
+      alternate: 0.0
+      doublestep: 100.0
+      doublestep_marked: 3.0    # a mine pushed the foot off its panel first
+      hold_walk: 0.5            # the free foot stepping twice while the other holds
+      hold_walk_min_s: 0.28     # ... to another panel sooner than this is a hop on one leg: a doublestep
+      jump_jack: 60.0           # a tap on a panel of the jump just landed, sooner than jump_jack_min_s
+      jump_jack_min_s: 0.28
+      jack: 5.0                 # full cost at jack_full_s or faster, nothing at jack_free_s or slower
+      jack_free_s: 0.65
+      jack_full_s: 0.30
+      jack_after_mine: 6.0
+      footswitch: 9.0
+      footswitch_marked: 1.5
+      sideswitch: 12.0
+      sideswitch_marked: 2.5
+      switch_from_rest: 4.0
+      switch_from_rest_side: 30.0
+      crossover: 5.0
+      crossover_fast: 4.0
+      crossover_free_s: 0.30
+      crossover_full_s: 0.12
+      crossed_stay: 1.0
+      spin: 25.0
+      facing_away: 60.0
+      candle: 1.2
+      candle_fast: 2.0
+      candle_free_s: 0.30
+      candle_full_s: 0.12
+      jump: 0.0
+      jump_crossed: 80.0
+      jump_flip: 4.0
+      jump_flip_free_s: 0.40
+      jump_flip_full_s: 0.15
+      bracket: 6.0
+      hand: 40.0
+      held_foot_move: 200.0
+      side_leave: 0.0
+      ff_repeat: 0.0
+      ff_repeat_free_s: 0.5
+      ff_repeat_full_s: 0.2
+  facing_forward:
+    reset_after_s: 0.9
+    brackets: false
+    hard_faults: [side_leave, held_foot_move, jump_crossed, facing_away, jump_jack]
+    costs:
+      travel: 0.3
+      alternate: 0.0
+      doublestep: 100.0
+      doublestep_marked: 3.0
+      hold_walk: 0.5
+      hold_walk_min_s: 0.28
+      jump_jack: 60.0
+      jump_jack_min_s: 0.28
+      jack: 5.0
+      jack_free_s: 0.65
+      jack_full_s: 0.30
+      jack_after_mine: 6.0
+      footswitch: 9.0
+      footswitch_marked: 1.5
+      sideswitch: 30.0
+      sideswitch_marked: 30.0
+      switch_from_rest: 4.0
+      switch_from_rest_side: 30.0
+      crossover: 40.0
+      crossover_fast: 10.0
+      crossover_free_s: 0.30
+      crossover_full_s: 0.12
+      crossed_stay: 5.0
+      spin: 60.0
+      facing_away: 100.0
+      candle: 1.2
+      candle_fast: 2.0
+      candle_free_s: 0.30
+      candle_full_s: 0.12
+      jump: 0.0
+      jump_crossed: 80.0
+      jump_flip: 4.0
+      jump_flip_free_s: 0.40
+      jump_flip_full_s: 0.15
+      bracket: 6.0
+      hand: 40.0
+      held_foot_move: 200.0
+      side_leave: 60.0          # a foot stepping on the far side panel
+      ff_repeat: 2.5            # one foot taking two panels in a row: normal when slow, awkward fast
+      ff_repeat_free_s: 0.5
+      ff_repeat_full_s: 0.2
+  hands:
+    hard_faults: []
+    costs:
+      jack: 3.0
+      jack_free_s: 0.50
+      jack_full_s: 0.12
+      trill_one_hand: 1.5
+      trill_free_s: 0.25
+      trill_full_s: 0.08
+      chord2: 0.2
+      chord3: 1.0
+      chord4: 3.0
+      chord_density: 1.5
+      chord_free_s: 0.30
+      chord_full_s: 0.10
+
+ambiguity:
+  lookahead_rows: 4
+  margin: 1.5
+  # What makes a guess-the-foot spot count: one of the two readings runs into one of these. One list,
+  # or a mapping by difficulty (a profile that wants crossovers kept from Medium up leaves `crossover`
+  # out of the list there, so a crossover alone is no longer something to repair).
+  risky: [crossover, doublestep, doublestep_marked, footswitch, sideswitch, spin, facing_away, side_leave]
+
+# ---- detectors ----------------------------------------------------------------------------------
+# States only. Each detector's thresholds live in data/detectors.yaml and can be overridden here
+# (`detectors: {sustain: {state: on, min_beats: 2}}`).
+detectors: {}
+
+# ---- passes -------------------------------------------------------------------------------------
+# Every pass, its state and its parameters. A value may be one number or a mapping by difficulty.
+# Any pass also takes `max_candidates` (candidates proposed per cue) and `window_margin_notes` (its
+# own value of loop.window_margin_notes).
+passes:
+  P00_flow_repair:
+    state: "on"
+    reach_rows: [1, 2, 3]           # notes either side of a fault the selector may re-panel, one try each
+    always_fix_hard_faults: true    # a repair that removes a hard fault is kept whatever the score says
+    always_fix_fast_jacks: true     # ... and one that takes out a quick repeat on one panel (a fast_jack cue)
+    fast_jack_reach: [[1, 3], [2, 6]]   # rows before and after a quick repeat that may change panel with it, one try each
+  P01_rests:
+    state: "on"
+    keep_edges_ticks: 0             # notes this close to a silence's edges stay
+    dropout_keep: quarter           # in a percussion dropout keep steps on: quarter | aligned
+    clear_intro_islands: true       # take out a false start: a few steps, then seconds of nothing
+    clear_outro_stumbles: true      # take out two or three quick notes left alone in the last measures
+  P02_layer:
+    state: "on"
+    protect_on_beat: {beginner: true, easy: true, medium: true, hard: false, challenge: false}
+    move_reach_ticks: 12            # how far a stray note may move to reach an onset
+    max_section_share: 0.15         # most of a section's steps this pass may remove
+    max_chart_share: 0.05           # ... and most of the whole chart's (net of the steps it moves)
+    clean_stray_snaps: true         # move or remove a stray note value (a stray_snap cue); a rule, outside the caps above
+    stray_reach_ticks: 24           # how far such a step may move to a quarter, 8th or 16th with a sound on it
+    stray_max_moves: 2              # places tried, nearest first, before the step is taken out
+  P03_density:
+    state: "on"
+    recovery_bars: 2                # bars before the hardest section that are never thickened
+    max_add_per_bar: {beginner: 1, easy: 2, medium: 3, hard: 4, challenge: 4}
+    max_remove_per_bar: {beginner: 1, easy: 2, medium: 3, hard: 4, challenge: 4}
+    min_onset_strength: 0.35        # an added step needs an onset at least this strong
+    lead_in: false                  # may add steps before the base chart's first note
+    under_hold_min_ticks: 48        # a step added under a hold keeps this far from the others under it
+  P04_consistency:
+    state: "on"
+    max_changes_per_bar: 4
+    outro_freeze: true              # copy no step into the chart's last measures while the music winds down
+    # Two occurrences of a section that already step this alike in the base chart keep their rhythm
+    # (0 = always reconcile them) ...
+    leave_alone_similarity: 0.82
+    leave_alone_needs_clean: true   # ... when neither of the two holds a hard fault in the base chart
+  P05_holds:
+    state: "on"
+    allow_add: true                 # may add a hold where the sustain starts on no note
+    min_hold_ticks: {beginner: 96, easy: 72, medium: 48, hard: 48, challenge: 36}
+    length_step_ticks: {beginner: 48, easy: 24, medium: 24, hard: 12, challenge: 12}
+    release_gap_ticks: {beginner: 48, easy: 24, medium: 24, hard: 12, challenge: 12}
+    max_taps_under_hold: {beginner: 0, easy: 1, medium: 4, hard: 99, challenge: 99}
+    max_hold_beats: {beginner: 8, easy: 8, medium: 12, hard: 16, challenge: 16}
+  P06_rolls:
+    state: "on"
+    min_roll_ticks: 48
+    release_gap_ticks: 12
+  P07_accents:
+    state: "on"
+    # Take out the off-beat steps touching the jump so it has clear air. From Hard up the fast steps
+    # stay and the accent goes without its jump: a jump is not worth a hole in a run.
+    clear_neighbours: {beginner: true, easy: true, medium: true, hard: false, challenge: false}
+    chord_size: 2
+    crash_chord_size: 2
+    always_thin_excess_jumps: true  # a jump over the profile's budget goes back to a single step whatever the score says
+  P08_repeats:
+    state: "on"
+    allow_add: true
+    max_jack_notes: {beginner: 2, easy: 2, medium: 3, hard: 3, challenge: 4}
+    min_jack_s: 0.28                # on a pad no jack is written with its hits closer than this
+  P09_feel:
+    state: "on"
+    move_reach_ticks: 24            # an 8th: how far a step may move to reach an off-beat accent
+    # a step on a sound weaker than this share of the accent's strength may give way to the accent
+    # (0 = only steps with no sound behind them move, which keeps every beat at the low difficulties)
+    weaker_than: {beginner: 0.0, easy: 0.0, medium: 0.6, hard: 0.6, challenge: 0.6}
+  P10_fills:
+    state: "on"
+    max_added: {beginner: 0, easy: 2, medium: 4, hard: 8, challenge: 12}
+  P11_streams:
+    state: "on"
+    min_slot: hard                  # the lowest difficulty the pass acts on: 16th streams are Hard and up
+    max_added: 12
+  P12_motifs:
+    state: "on"
+    copy_rhythm: true               # may also add and remove steps so an occurrence matches its reference
+    outro_freeze: true              # copy no step into the chart's last measures while the music winds down
+    min_shared: 0.5                 # share of the reference's steps an occurrence must already have
+    vary_from: 2                    # occurrences from this index on are mirrored or rotated
+  P13_contour:
+    state: "on"
+    min_singles: 3
+  P14_bodyflow:
+    state: "on"
+    strength: full                  # light: section starts and call-and-response only
+    lean_deg: 45.0
+    span_beats: 2.0
+  P15_tech:
+    state: "on"
+    min_gap_s: 0.18                 # a marked switch needs at least this long between its two steps
+    allow_add: true                 # may write the one step of the two the chart does not have
+  P16_mines:
+    state: "on"
+    offset_ticks: 24                # how long after the cut-off the mine falls
+  P17_variety:
+    state: "on"
+    max_rows: 6                     # rows of a repeated figure re-selected per try
+  P18_difficulty:
+    state: "on"
+    max_sweeps: 3
+    max_props: 24
+  P19_final_flow:
+    state: "on"
+    max_sweeps: 3
+    max_props: 24
+    reach_rows: [1, 2, 3]
+    always_fix_hard_faults: true
+
+# ---- gates --------------------------------------------------------------------------------------
+gates:
+  flow:
+    state: "on"
+    max_cost_rise: 6.0              # flow cost an edit may add over its window ...
+    cost_rise_per_note: 2.5         # ... plus this for every note it adds
+    allow_new_ambiguity: 0          # new guess-the-foot rows an edit may leave
+  difficulty:
+    state: "on"
+  budget:
+    state: "on"
+  confidence:
+    state: "on"
+    floor: 0.5
+    # {cue type: floor} for cues heard by the DSP backend alone, where its confidence scale for that
+    # cue type runs low. A profile sets these for the cue types its own passes need.
+    dsp_floors: {}
+  density:
+    state: "on"
+    band_slack: 0.15
+    no_energy_slack: 0.25
+  hazard:
+    state: "on"
+    always: [mine_spacing, no_step_next_to_jump, no_long_jack, no_fatigue_jack, snap_consistency, anti_orphan_island,
+             no_lead_in]
+    # no_lead_in: no edit writes or moves a note to before the base chart's first note
+    fast_s: 0.2
+    # no_fatigue_jack (pad): no edit adds a jack with its hits closer than jack_min_s; up to
+    # jack_uncued_s only the repeats pass may, on a hit the music repeats (a repair may leave one)
+    jack_min_s: 0.28
+    jack_uncued_s: 0.45
+    # A jump keeps this much clear air either side: no edit may put a step closer to a jump, or a
+    # jump closer to a step. 24 keeps 16ths off a jump (8ths may touch it); 12 keeps 24ths and finer off.
+    jump_neighbour_ticks: {beginner: 48, easy: 48, medium: 24, hard: 24, challenge: 12}
+    mine_min_ticks: 12
+    max_jack_notes: 3
+    jack_s: 0.4
+  conflict:
+    state: "on"
+
+# ---- score weights ------------------------------------------------------------------------------
+# Coverage is measured on the song's cues alone, against a total that never changes during a run.
+# What the chart itself gets wrong (steps on no sound, a figure repeated to death, a false start)
+# is a penalty read off the chart, `chart_problems`, on the same scale as coverage. So a score from
+# one round compares with the score from any other.
+weights:
+  coverage: 1.3
+  chart_problems: 1.3
+  onset_alignment: 1.0
+  density_energy: 0.6
+  rest_alignment: 0.6
+  consistency: 0.6
+  variety: 0.5
+  facing_match: 0.2
+  flow_cost: 0.25
+  ambiguity: 0.05
+  budget_overrun: 0.1
+  difficulty_over: 1.0
+  distance: 1.5
+
+# ---- limits -------------------------------------------------------------------------------------
+limits:
+  meter_ceiling_plus: 1.0           # the estimated meter may pass the base chart's by this many levels
+  note_count_change: 0.15
+  edit_budget: {beginner: 0.2, easy: 0.3, medium: 0.4, hard: 0.4, challenge: 0.4}
+  edit_budget_min_notes: 3
+  variety_cap: 0.85
+  variety_ngram: 3
+
+# ---- arrow selector -----------------------------------------------------------------------------
+selector:
+  jitter: 0.15                      # seeded tie-break noise, so equal-cost choices vary
+  reselect_cost: 0.6                # changing the panel of a note the edit did not ask to change
+  jack_steer: 8.0                   # pad: on the rows an edit touches, a jack the hazard gate would refuse costs
+                                    # this much more, so another way to play the edit is found when there is one
+  direction_weight: 1.2
+  facing_weight: 1.5
+  variety_weight: 0.3
+
+# ---- difficulty slot rules ----------------------------------------------------------------------
+difficulty:
+  deny_cost: 40.0                   # added to a flow pattern's cost when the Bible denies it at the slot
+  max_snap: {beginner: 4, easy: 8, medium: 16, hard: 16, challenge: 192}
+  max_share:                        # most of the chart's rows that may be this note value or finer
+    beginner: {8: 0.0}
+    easy: {8: 0.25}
+    medium: {16: 0.12}
+  jump_shapes: {beginner: [L+R], easy: [L+R, D+U]}
+
+# ---- cue building -------------------------------------------------------------------------------
+cues:
+  strength_floor: {beginner: 0.95, easy: 0.85, medium: 0.70, hard: 0.55, challenge: 0.40}
+  no_strength_floor: [flow_fault, overstep, blandness, budget_overrun, intro_island, outro_stumble, silence, section_repeat,
+                      fast_jack, stray_snap, jump_excess]
+  # The pad problems the cue sheet lists off the chart itself (v0.3); the numbers are in the Bible's tolerances.
+  fast_jacks: "on"                  # one panel twice or more, faster than gates.hazard.jack_min_s
+  stray_snaps: "on"                 # a 12th or 24th with no triplet figure around it; a 16th flam alone
+  jump_excess: "on"                 # more jumps than the profile's budget for the difficulty
+  energy_band_width: 0.35
+  energy_min_gap: 2
+  sustain_min_beats: {beginner: 4, easy: 3, medium: 2, hard: 2, challenge: 1.5}
+  rail_min_beats: 12
+  swing_min: 0.35
+  syncopation_min: 0.45
+  syncopation_per_section: 6
+  drive_min_energy: 0.7
+  drive_min_hits: 13
+  motif_max: 6                      # the strongest motifs only: each one costs edits in every place it returns
+  motif_max_occurrences: 6
+  contour_min_notes: 4
+  contour_max_gap_ticks: 48
+  overstep_min_section_alignment: 0.6
+  overstep_spare_pitched: true      # a step on a sung or played note's start is not a step on no sound
+  overstep_far_factor: 2.0
+
+# ---- profile overrides of the Bible -------------------------------------------------------------
+patterns: {}                        # {bible id: {difficulty: allow | deny | marked_only}}
+# {bible id: {per_section: n, per_100_notes: n}}; either number may be a mapping by difficulty.
+# Jumps and holds are counted on the chart itself (jump rows and hold/roll notes per 100 notes).
+# The hold numbers are the 75th percentile of 480 human-made charts (two reference sets, Dec 2026):
+# above that a chart has more holds than three human charts in four. An edit that would take the
+# chart past a cap is vetoed; a base chart already past it is left as it is.
+budgets:
+  hold: {per_100_notes: {beginner: 5, easy: 11, medium: 10, hard: 8, challenge: 6}}

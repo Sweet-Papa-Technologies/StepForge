@@ -1,0 +1,29 @@
+# ddr — arcade DDR style. Body flow at full strength; no rolls, streams, tech or mines.
+# The polisher never adds a doublestep under this profile (the Bible denies marked ones too).
+id: ddr
+name: DDR arcade style
+footing:
+  model: alternating
+  costs:
+    # Crossovers are what this crowd comes for: cheap when slow, still priced up at speed.
+    crossover: 1.5
+# From Medium up (where the Bible allows them) a crossover alone is not a guess to repair.
+ambiguity:
+  risky:
+    beginner: &guess_low [crossover, doublestep, doublestep_marked, footswitch, sideswitch, spin, facing_away, side_leave]
+    easy: *guess_low
+    medium: &guess_high [doublestep, doublestep_marked, footswitch, sideswitch, spin, facing_away, side_leave]
+    hard: *guess_high
+    challenge: *guess_high
+passes:
+  P06_rolls: {state: "off"}
+  P11_streams: {state: "off"}
+  P14_bodyflow: {state: "on", strength: full}
+  P15_tech: {state: "off"}
+  P16_mines: {state: "off"}
+weights:
+  facing_match: 0.5
+# Jump rows per 100 notes, by difficulty: the median of 480 human-made charts (see sm_casual.yaml).
+budgets:
+  jump: {per_100_notes: {beginner: 4, easy: 5, medium: 7, hard: 7.5, challenge: 8}}
+  jack: {per_section: 1, per_100_notes: 2}      # see sm_casual.yaml

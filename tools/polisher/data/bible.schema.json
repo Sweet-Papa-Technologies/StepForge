@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stepforge.local/polisher/bible.schema.json",
+  "title": "StepForge Polisher: Step Bible data file",
+  "description": "Declarative source for polisher/bible.py. The loader checks step_bible.yaml against this file in plain Python (and with the jsonschema package too when it is installed) and refuses to run on a file that does not match. The vocabularies under $defs (profiles, slots, cue types, hazards, families, template rules) are read from here, not repeated in code.",
+  "type": "object",
+  "required": ["version", "source_document", "entries", "tolerances", "trigger_overrides"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "source_document": {"type": "string", "minLength": 1},
+    "entries": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/entry"}},
+    "tolerances": {
+      "type": "object",
+      "required": [
+        "flow_fault", "silence", "dropout", "overstep", "energy_level", "build", "drop",
+        "section_repeat", "sustain", "fade_out", "drum_roll", "crash", "accent", "phrase_end",
+        "repeat_hit", "ostinato", "pickup", "swing", "syncopation", "fill", "drive", "motif",
+        "contour", "phrase", "call_response", "section_start", "tech_spot", "cutoff", "staccato",
+        "blandness", "budget_overrun", "intro_island", "outro_stumble", "fast_jack", "stray_snap",
+        "jump_excess", "onset_align"
+      ],
+      "additionalProperties": {"type": "object"}
+    },
+    "trigger_overrides": {
+      "type": "object",
+      "propertyNames": {"enum": ["default", "ddr", "itg_tech", "itg_stamina", "sm_casual", "keyboard"]},
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/$defs/cue_type"},
+        "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true}
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "profile": {"enum": ["ddr", "itg_tech", "itg_stamina", "sm_casual", "keyboard"]},
+    "slot": {"enum": ["beginner", "easy", "medium", "hard", "challenge"]},
+    "family": {"enum": ["building_block", "flow", "jump", "sustain", "rhythm", "structure", "anti"]},
+    "rule": {"enum": ["allow", "deny", "marked_only"]},
+    "confidence": {"enum": ["well_sourced", "partly_sourced", "thin", "synthesis"]},
+    "cue_type": {
+      "enum": [
+        "flow_fault", "silence", "dropout", "overstep", "energy_level", "build", "drop",
+        "section_repeat", "sustain", "fade_out", "drum_roll", "crash", "accent", "phrase_end",
+        "repeat_hit", "ostinato", "pickup", "swing", "syncopation", "fill", "drive", "motif",
+        "contour", "phrase", "call_response", "section_start", "tech_spot", "cutoff", "staccato",
+        "blandness", "budget_overrun", "intro_island", "outro_stumble", "fast_jack", "stray_snap",
+        "jump_excess"
+      ]
+    },
+    "hazard": {
+      "enum": [
+        "free_foot_taps_only", "no_crossover_on_exit", "balance_hold_foot", "no_step_next_to_jump",
+        "no_flip_into_jump", "mine_spacing", "needs_signal", "clean_entry_exit", "no_candle_fast",
+        "no_crossover_fast", "one_side_load", "no_long_jack", "resolve_crossover", "no_face_away",
+        "snap_consistency", "not_bracketable", "anti_orphan_island"
+      ]
+    },
+    "pass_id": {"type": "string", "pattern": "^P[0-9]{2}_[a-z_]+$"},
+    "template": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind": {"enum": ["sequence", "rule"]}},
+      "if": {"properties": {"kind": {"const": "sequence"}}},
+      "then": {
+        "required": ["variants"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"const": "sequence"},
+          "variants": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[LDUR](\\+[LDUR])*( [LDUR](\\+[LDUR])*)*$|^[LDUR]+$"}
+          }
+        }
+      },
+      "else": {
+        "required": ["rule"],
+        "properties": {
+          "rule": {"enum": ["repeat", "alternate", "aba", "sweep", "pair", "run", "hold", "roll", "mine", "jump"]},
+          "shapes": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"enum": ["L+R", "U+D", "L+D", "L+U", "D+R", "U+R"]}
+          }
+        }
+      }
+    },
+    "generate": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["add", "retype", "set_column", "remove", "move", "pass", "none"]},
+        "pass": {"$ref": "#/$defs/pass_id"},
+        "template": {"$ref": "#/$defs/template"}
+      },
+      "if": {"properties": {"op": {"const": "none"}}},
+      "then": {"maxProperties": 1},
+      "else": {"required": ["pass"]}
+    },
+    "detect": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "provisional": {"type": "boolean"}
+      }
+    },
+    "audience_row": {
+      "type": "object",
+      "required": ["beginner", "easy", "medium", "hard", "challenge"],
+      "additionalProperties": false,
+      "properties": {
+        "beginner": {"$ref": "#/$defs/rule"},
+        "easy": {"$ref": "#/$defs/rule"},
+        "medium": {"$ref": "#/$defs/rule"},
+        "hard": {"$ref": "#/$defs/rule"},
+        "challenge": {"$ref": "#/$defs/rule"}
+      }
+    },
+    "audiences": {
+      "type": "object",
+      "required": ["ddr", "itg_tech", "itg_stamina", "sm_casual", "keyboard"],
+      "additionalProperties": false,
+      "properties": {
+        "ddr": {"$ref": "#/$defs/audience_row"},
+        "itg_tech": {"$ref": "#/$defs/audience_row"},
+        "itg_stamina": {"$ref": "#/$defs/audience_row"},
+        "sm_casual": {"$ref": "#/$defs/audience_row"},
+        "keyboard": {"$ref": "#/$defs/audience_row"}
+      }
+    },
+    "budget_one": {
+      "type": "object",
+      "required": ["per_section", "per_100_notes", "provisional"],
+      "additionalProperties": false,
+      "properties": {
+        "per_section": {"type": ["integer", "null"], "minimum": 0},
+        "per_100_notes": {"type": ["number", "null"], "minimum": 0},
+        "per_song": {"type": ["integer", "null"], "minimum": 0},
+        "provisional": {"type": "boolean"}
+      }
+    },
+    "budget": {
+      "type": "object",
+      "if": {"required": ["default"]},
+      "then": {
+        "propertyNames": {"enum": ["default", "ddr", "itg_tech", "itg_stamina", "sm_casual", "keyboard"]},
+        "additionalProperties": {"$ref": "#/$defs/budget_one"}
+      },
+      "else": {"$ref": "#/$defs/budget_one"}
+    },
+    "limits": {
+      "type": "object",
+      "properties": {"provisional": {"type": "boolean"}}
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id", "family", "names", "detect", "generate", "triggers", "audiences", "budget",
+        "hazards", "confidence", "synthesis", "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "family": {"$ref": "#/$defs/family"},
+        "names": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "detect": {"$ref": "#/$defs/detect"},
+        "generate": {"$ref": "#/$defs/generate"},
+        "triggers": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/cue_type"}},
+        "wanted_by": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/profile"}},
+        "audiences": {"$ref": "#/$defs/audiences"},
+        "limits": {"$ref": "#/$defs/limits"},
+        "budget": {"$ref": "#/$defs/budget"},
+        "hazards": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/hazard"}},
+        "confidence": {"$ref": "#/$defs/confidence"},
+        "synthesis": {"type": "boolean"},
+        "sources": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_]*$"}
+        },
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}

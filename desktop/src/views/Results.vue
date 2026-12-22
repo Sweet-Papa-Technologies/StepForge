@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "../lib/api";
 import { useLibrary } from "../stores/library";
@@ -17,6 +17,7 @@ import Spinner from "../components/Spinner.vue";
 import SendFeedback from "../components/SendFeedback.vue";
 import RhythmOptions from "../components/RhythmOptions.vue";
 import { optionsJson, type DecodeOptions } from "../lib/decodeOptions";
+import { TECH_COUNTERS, polishEditsLine, polishProfileLabel, withBase } from "../lib/polish";
 import type { Chart } from "../lib/types";
 
 const props = defineProps<{ base?: string }>();
@@ -234,7 +235,12 @@ const metricRows = computed(() => {
   if (!d) return [];
   const m = d.metrics ?? {};
   const rows: { label: string; value: string }[] = [];
-  if (d.notes != null) rows.push({ label: "Notes", value: String(d.notes) });
+  // The release the chart is stamped as: what a player sees on the song wheel.
+  if (d.chartModel?.label) rows.push({ label: "Model", value: d.chartModel.label });
+  // A polished chart: its counts are the polished chart's, with the generated
+  // chart's beside them where the polish changed one.
+  const base = d.extra?.polishBase ?? {};
+  if (d.notes != null) rows.push({ label: "Notes", value: withBase(d.notes, base.notes) });
   if (typeof m.event_count === "number") rows.push({ label: "Events", value: String(m.event_count) });
   if (typeof m.peak_nps_4s === "number") rows.push({ label: "Peak NPS (4s)", value: m.peak_nps_4s.toFixed(2) });
   if (typeof m.onset_alignment === "number")
@@ -250,8 +256,13 @@ const metricRows = computed(() => {
       value: `${e.stream.subdivision}ths · ${e.stream.stream_bars}/${e.stream.playable_bars} bars · ${Number(e.stream.nps).toFixed(1)}/s`,
     });
   if (e.options?.crossovers === false) rows.push({ label: "Crossovers", value: "off" });
-  if (e.jumps != null) rows.push({ label: "Jumps", value: String(e.jumps) });
-  if (e.holds != null) rows.push({ label: "Holds", value: String(e.holds) });
+  if (e.jumps != null) rows.push({ label: "Jumps", value: withBase(e.jumps, base.jumps) });
+  if (e.holds != null) rows.push({ label: "Holds", value: withBase(e.holds, base.holds) });
+  // Tech counters, as the polisher counts them on the chart it wrote.
+  if (e.tech)
+    for (const t of TECH_COUNTERS)
+      if (typeof e.tech[t.key] === "number" && (e.tech[t.key] > 0 || base.tech?.[t.key] > 0))
+        rows.push({ label: t.label, value: withBase(e.tech[t.key], base.tech?.[t.key]) });
   if (e.njs != null) rows.push({ label: "NJS", value: String(e.njs) });
   if (e.bombs != null) rows.push({ label: "Bombs", value: String(e.bombs) });
   if (e.arcs != null) rows.push({ label: "Arcs", value: String(e.arcs) });
@@ -327,6 +338,25 @@ async function exportFolder() {
 async function reveal() {
   const p = detail.value?.previewPng || detail.value?.outDir;
   if (p) await revealItemInDir(p);
+}
+
+/** Edits the polisher accepted, per difficulty: `easy 29 · hard 72`. */
+const polishEdits = computed(() => polishEditsLine(detail.value?.polish));
+/** Open the polisher's report (a page of its own) in the default browser. The
+ *  app may open only that one file name; where even that is refused (a song
+ *  folder under a hidden directory), show the file in its folder instead. */
+async function openPolishReport() {
+  const report = detail.value?.polish?.report;
+  if (!report) return;
+  try {
+    await openPath(report);
+  } catch {
+    try {
+      await revealItemInDir(report);
+    } catch (e) {
+      message.value = `Could not open the polish report: ${e}`;
+    }
+  }
 }
 
 /** Follow the re-roll still running for THIS track, if there is one (jobs live
@@ -678,13 +708,22 @@ onMounted(async () => {
         <section v-if="detail.gates.length">
           <h3 class="font-label-mono text-label-mono text-on-surface-variant uppercase tracking-wider mb-3">Gates</h3>
           <div class="space-y-2">
-            <GateChip
-              v-for="g in detail.gates"
-              :key="g.name"
-              :label="g.name.replace(/_/g, ' ')"
-              :state="g.pass ? 'pass' : 'fail'"
-            />
+            <div v-for="g in detail.gates" :key="g.name">
+              <GateChip :label="g.name.replace(/_/g, ' ')" :state="g.pass ? 'pass' : 'fail'" />
+              <!-- A gate the profile judged (Flow v1.9) says its limit, and why it failed. -->
+              <p v-if="g.rule" class="text-[11px] text-on-surface-variant mt-1 ml-1">
+                {{ g.rule.charAt(0).toUpperCase() + g.rule.slice(1) }}.
+              </p>
+              <ul v-if="!g.pass && g.why?.length" class="mt-0.5 ml-1 space-y-0.5">
+                <li v-for="(line, i) in g.why" :key="i" class="text-[11px] text-error">{{ line }}</li>
+              </ul>
+            </div>
           </div>
+          <p v-if="detail.gateRules" class="text-[11px] text-on-surface-variant mt-2">
+            Hold share and flow ceiling are checked against the Step Bible's limits for
+            {{ polishProfileLabel(detail.gateRules.profile) }}, the players this chart was polished for. The other
+            gates are the generator's.
+          </p>
           <p
             v-if="detail.extra?.stream && detail.gates.some((g) => g.name === 'onset_alignment' && !g.pass)"
             class="text-[11px] text-on-surface-variant mt-2"
@@ -692,6 +731,35 @@ onMounted(async () => {
             Onset alignment asks for a sound under nearly every note. A stream plays every slot of its bars whether or not
             there is one, so in Stream mode this check is expected to fail.
           </p>
+        </section>
+
+        <!-- Polish: only for a song folder the polisher's report still describes. -->
+        <section v-if="detail.polish">
+          <h3 class="font-label-mono text-label-mono text-on-surface-variant uppercase tracking-wider mb-2">Polish</h3>
+          <div class="bg-surface-container-low border border-outline-variant/50 rounded p-3 space-y-2">
+            <p class="text-[12px] text-on-surface-variant">
+              Polished<template v-if="detail.polish.profile"> for {{ polishProfileLabel(detail.polish.profile) }}</template>.
+              <template v-if="polishEdits">
+                Edits accepted: <span class="font-label-mono text-on-surface">{{ polishEdits }}</span>.
+              </template>
+            </p>
+            <p v-if="!detail.polish.thisChart" class="text-[11px] text-tertiary-fixed-dim">
+              A section of this difficulty was re-rolled after the polish: that range is the model's again, and the
+              numbers here are the chart as it now is.
+            </p>
+            <p v-else-if="!detail.polish.refreshed" class="text-[11px] text-tertiary-fixed-dim">
+              The numbers, gates and previews on this screen were not written again after the polish: they describe
+              this difficulty as it was generated. The chart itself is the polished one.
+            </p>
+            <button
+              type="button"
+              class="text-[12px] text-secondary-container hover:underline flex items-center gap-1"
+              title="What the polisher heard, every edit it made and why, and the chart before and after"
+              @click="openPolishReport"
+            >
+              <span class="material-symbols-outlined text-[14px]">analytics</span> Open polish report
+            </button>
+          </div>
         </section>
 
         <section v-if="metricRows.length">

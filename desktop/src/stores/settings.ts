@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { api } from "../lib/api";
 import type { Settings } from "../lib/types";
 import { cleanOptions } from "../lib/decodeOptions";
+import { chartModel, polishBackend, polishProfile } from "../lib/polish";
 
 const DEFAULTS: Settings = {
   engineRoot: "",
@@ -54,6 +55,10 @@ const DEFAULTS: Settings = {
   neuralStyle: {},
   neuralUserPresets: {},
   neuralOptions: {},
+  // Flow v1.9: the Flow v1.6 model, then the polisher.
+  chartModel: "flow-v1.9",
+  polishProfile: "sm_casual",
+  polishBackend: "dsp",
   lastPack: "",
 };
 
@@ -114,6 +119,11 @@ export const useSettings = defineStore("settings", {
         s.neuralStyle = cleanStyle(s.neuralStyle);
         s.neuralUserPresets = cleanPresets(s.neuralUserPresets);
         s.neuralOptions = cleanOptions(s.neuralOptions);
+        // Rust sends "" for a model, profile or backend that was never picked;
+        // that, and anything this version does not offer, reads as the default.
+        s.chartModel = chartModel(s.chartModel);
+        s.polishProfile = polishProfile(s.polishProfile);
+        s.polishBackend = polishBackend(s.polishBackend);
         if (typeof s.lastPack !== "string") s.lastPack = "";
         // Rust sends null for "never set", which is the default: ON.
         s.checkForUpdates = s.checkForUpdates !== false;

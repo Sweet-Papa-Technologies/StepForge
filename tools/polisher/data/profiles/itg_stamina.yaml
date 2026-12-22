@@ -1,0 +1,32 @@
+# itg_stamina — ITG stream and stamina play. Candles are heavily priced, crossovers are kept out of
+# fast streams, bursts are tightly budgeted (Step Bible data file).
+id: itg_stamina
+name: ITG stamina
+footing:
+  model: alternating
+  costs:
+    candle: 4.0
+    candle_fast: 4.0
+    crossover_fast: 30.0
+passes:
+  P06_rolls: {state: "on"}
+  P11_streams: {state: "on", min_slot: hard, window_margin_notes: 4}
+  P14_bodyflow: {state: "off"}
+  P15_tech: {state: "off"}
+  P16_mines: {state: "off"}
+weights:
+  facing_match: 0.0
+  # v0.3, the owner's call after the v0.2.1 what-if run: at the default of 1.5 the stream pass wrote
+  # almost nothing, because every step it adds counts as distance.
+  distance: 0.4
+limits:
+  # A stream is harder than what it replaces. At the default of 1.0 the difficulty gate refused 94
+  # stream edits on 26 charts; at 2.5 (v0.2 weights) the stream pass wrote three times as many.
+  meter_ceiling_plus: 2.5
+budgets:
+  # Jacks the repeats pass may write (the Bible's default is 2 a section and 4 per 100 notes).
+  jack: {per_section: 1, per_100_notes: 2}
+gates:
+  confidence:
+    # see itg_tech.yaml: the DSP drum reading runs under the general floor for these two cue types
+    dsp_floors: {tech_spot: 0.38, drum_roll: 0.38}
