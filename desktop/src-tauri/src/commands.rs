@@ -699,6 +699,58 @@ pub fn normalize_options_json(raw: Option<&str>) -> Result<Option<String>, Strin
     Ok(Some(v.to_string()))
 }
 
+/// `stepforge --chart-model`: the StepForge Flow release that charts a song
+/// (the engine's `chart_model.CHART_MODELS`), the app's default first.
+/// `flow-v1.9` is the Flow v1.6 model followed by the StepForge Polisher;
+/// `flow-v1.6` ("Classic") is the model's chart exactly as it wrote it. The
+/// engine stamps the charts with the release that made them.
+pub const CHART_MODELS: [&str; 2] = ["flow-v1.9", "flow-v1.6"];
+/// The one of `CHART_MODELS` whose charts are polished.
+pub const POLISHED_MODEL: &str = CHART_MODELS[0];
+
+/// The chart model named by a request. None or blank is "none named": the
+/// engine then stamps nothing and `polish` alone decides. Anything else has
+/// to be one of `CHART_MODELS`.
+fn chart_model_choice(value: Option<&str>) -> Result<Option<&'static str>, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(v) => CHART_MODELS
+            .iter()
+            .find(|m| **m == v)
+            .copied()
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "'{v}' is not a chart model (expected one of {})",
+                    CHART_MODELS.join(", ")
+                )
+            }),
+    }
+}
+
+/// Profiles `stepforge --polish-profile` accepts: the ones the StepForge
+/// Polisher ships (the engine's `polish_stage.PROFILES`), the default first.
+pub const POLISH_PROFILES: [&str; 5] = ["sm_casual", "ddr", "itg_tech", "itg_stamina", "keyboard"];
+/// `--polish-stems` and `--polish-notes`. `off`, the default, is the DSP
+/// analysis; the model backends are an optional install in the engine's Python.
+pub const POLISH_STEMS: [&str; 2] = ["off", "demucs"];
+pub const POLISH_NOTES: [&str; 2] = ["off", "basic_pitch"];
+
+/// One polish choice fit to hand to the CLI. None or blank (an unset setting
+/// reaches us as "") is the default, the first of `allowed`; anything else has
+/// to be one of them, so a bad request fails here, with a message, instead of
+/// as an argparse error at the top of a job's log.
+fn polish_choice(what: &str, value: Option<&str>, allowed: &[&str]) -> Result<String, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) if allowed.contains(&v) => Ok(v.to_string()),
+        Some(v) => Err(format!(
+            "'{v}' is not a polish {what} (expected one of {})",
+            allowed.join(", ")
+        )),
+        None => Ok(allowed[0].to_string()),
+    }
+}
+
 /// Whether the installed engine CLI knows the neural-era interface.
 ///
 /// An app update does not refresh the `tools/` of a workspace that already
@@ -765,6 +817,19 @@ pub struct StepforgeRun<'a> {
     /// Re-run the DSP analysis (`--force`). Headless `--reanalyze` only.
     pub reanalyze: bool,
     pub backend: Option<&'a str>,
+    /// One of `CHART_MODELS` (`--chart-model`), or None for no model named.
+    /// `flow-v1.9` polishes its charts whatever `polish` says; `flow-v1.6`
+    /// never does, and is refused together with `polish`.
+    pub chart_model: Option<&'a str>,
+    /// With no chart model named: polish the exported charts in place
+    /// (`--polish`), whichever engine wrote them. The three choices below are
+    /// read only when the charts are polished.
+    pub polish: bool,
+    /// One of `POLISH_PROFILES`. None or blank = the default (sm_casual).
+    pub polish_profile: Option<&'a str>,
+    /// One of `POLISH_STEMS` / `POLISH_NOTES`. None or blank = off.
+    pub polish_stems: Option<&'a str>,
+    pub polish_notes: Option<&'a str>,
     /// What the installed CLI understands (see `CliSupport`).
     pub cli: CliSupport,
 }
@@ -782,6 +847,13 @@ pub struct StepforgeRun<'a> {
 /// To a LEGACY CLI the argv is the one it has always taken: no `--engine`, no
 /// style flags, `--deterministic` for the DSP path and nothing for the designer.
 /// The neural engine cannot run there and is refused before anything is spawned.
+///
+/// The chart model and the polish stage are for any engine. Their choices are
+/// checked whenever they are asked for, and sent to a current CLI only: a
+/// legacy one has neither `--chart-model` nor `--polish`. A named model is
+/// sent as `--chart-model`, which is also what asks for the polish
+/// (`flow-v1.9`) or rules it out (`flow-v1.6`); `--polish` itself is sent only
+/// when no model is named.
 pub fn stepforge_args(run: &StepforgeRun) -> Result<Vec<String>, String> {
     if run.difficulties.is_empty() {
         return Err("pick at least one difficulty".into());
@@ -790,6 +862,26 @@ pub fn stepforge_args(run: &StepforgeRun) -> Result<Vec<String>, String> {
     let preset = clean_style_preset(run.style_preset)?;
     let style = normalize_style_json(run.style_json)?;
     let options = normalize_options_json(run.options_json)?;
+    let model = chart_model_choice(run.chart_model)?;
+    let polished = match model {
+        Some(m) if m != POLISHED_MODEL && run.polish => {
+            return Err(format!(
+                "{m} is the model's chart as it wrote it and is never polished: \
+                 pick {POLISHED_MODEL} to polish the charts"
+            ));
+        }
+        Some(m) => m == POLISHED_MODEL,
+        None => run.polish,
+    };
+    let polish = if polished {
+        Some((
+            polish_choice("profile", run.polish_profile, &POLISH_PROFILES)?,
+            polish_choice("stems backend", run.polish_stems, &POLISH_STEMS)?,
+            polish_choice("notes backend", run.polish_notes, &POLISH_NOTES)?,
+        ))
+    } else {
+        None
+    };
     let legacy = run.cli == CliSupport::Legacy;
     if legacy && engine == "neural" {
         return Err(
@@ -831,6 +923,23 @@ pub fn stepforge_args(run: &StepforgeRun) -> Result<Vec<String>, String> {
         if let Some(j) = options {
             args.push("--options-json".into());
             args.push(j);
+        }
+    }
+    if !legacy {
+        if let Some(m) = model {
+            args.push("--chart-model".into());
+            args.push(m.to_string());
+        }
+        if let Some((profile, stems, notes)) = polish {
+            if model.is_none() {
+                args.push("--polish".into());
+            }
+            args.push("--polish-profile".into());
+            args.push(profile);
+            args.push("--polish-stems".into());
+            args.push(stems);
+            args.push("--polish-notes".into());
+            args.push(notes);
         }
     }
     if run.reanalyze {
@@ -936,6 +1045,13 @@ pub struct GenerateRequest<'a> {
     pub style_preset: Option<&'a str>,
     pub style_json: Option<&'a str>,
     pub options_json: Option<&'a str>,
+    /// The chart model and the polish stage (see `StepforgeRun`). StepMania
+    /// target only.
+    pub chart_model: Option<&'a str>,
+    pub polish: bool,
+    pub polish_profile: Option<&'a str>,
+    pub polish_stems: Option<&'a str>,
+    pub polish_notes: Option<&'a str>,
     /// What the installed CLI understands. Only the stepforge argv depends on it.
     pub cli: CliSupport,
 }
@@ -973,6 +1089,11 @@ pub fn generate_args(req: &GenerateRequest) -> Result<Vec<String>, String> {
                 options_json: req.options_json,
                 reanalyze: false,
                 backend: req.backend,
+                chart_model: req.chart_model,
+                polish: req.polish,
+                polish_profile: req.polish_profile,
+                polish_stems: req.polish_stems,
+                polish_notes: req.polish_notes,
                 cli: req.cli,
             });
         }
@@ -1019,6 +1140,8 @@ pub fn generate_args(req: &GenerateRequest) -> Result<Vec<String>, String> {
 /// `engine`, `style_preset` and `style_json` are the neural-era additions and
 /// are all optional, so a caller that still sends only `deterministic` keeps
 /// working: the engine is then derived from it (see `resolve_chart_engine`).
+/// `chart_model` and the `polish*` arguments are optional in the same way:
+/// absent, no model is named and nothing is polished.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub fn generate_charts(
@@ -1034,6 +1157,11 @@ pub fn generate_charts(
     style_preset: Option<String>,
     style_json: Option<String>,
     options_json: Option<String>,
+    chart_model: Option<String>,
+    polish: Option<bool>,
+    polish_profile: Option<String>,
+    polish_stems: Option<String>,
+    polish_notes: Option<String>,
 ) -> Result<(), String> {
     // Only the stepforge argv differs between CLI generations, so only that
     // target pays for the probe (once; it is cached).
@@ -1053,6 +1181,11 @@ pub fn generate_charts(
         style_preset: style_preset.as_deref(),
         style_json: style_json.as_deref(),
         options_json: options_json.as_deref(),
+        chart_model: chart_model.as_deref(),
+        polish: polish.unwrap_or(false),
+        polish_profile: polish_profile.as_deref(),
+        polish_stems: polish_stems.as_deref(),
+        polish_notes: polish_notes.as_deref(),
         cli,
     })?;
     // `engine` the parameter shadows `engine` the module here.
@@ -1147,16 +1280,138 @@ fn pick_preview(previews: Option<&Value>, exts: &[&str]) -> Option<String> {
     None
 }
 
+/// The gates of one chart for the Results screen. A gate the engine judged by
+/// the profile the chart was polished to (`metrics.gate_rules`, written by the
+/// engine's `bible_gates.py` for a Flow v1.9 chart) also carries `rule`, the
+/// limit in words, and `why`, one line per reason it failed. The other gates,
+/// and every gate of an unpolished chart, are a name and a verdict as before.
 fn gates_from(metrics: &Value) -> Vec<Value> {
+    let rules = metrics.get("gate_rules").and_then(|r| r.as_object());
     metrics
         .get("gates")
         .and_then(|g| g.as_object())
         .map(|m| {
             m.iter()
-                .map(|(k, v)| json!({"name": k, "pass": v.as_bool().unwrap_or(false)}))
+                .map(|(k, v)| {
+                    let mut gate = json!({"name": k, "pass": v.as_bool().unwrap_or(false)});
+                    if let Some(by) = rules.and_then(|r| r.get(k)).and_then(|x| x.as_object()) {
+                        if let Some(rule) = by.get("rule").and_then(|x| x.as_str()) {
+                            gate["rule"] = json!(rule);
+                        }
+                        let why: Vec<&str> = by
+                            .get("why")
+                            .and_then(|x| x.as_array())
+                            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                            .unwrap_or_default();
+                        gate["why"] = json!(why);
+                    }
+                    gate
+                })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Which rulebook judged the held-note and pad-flow gates of a chart: the
+/// polisher profile (and the Step Bible version) for a polished chart the
+/// engine judged that way, None when the gates are the generator's own.
+fn gate_rules_from(metrics: &Value) -> Option<Value> {
+    let rules = metrics.get("gate_rules")?.as_object()?;
+    let profile = rules.get("profile")?.as_str()?;
+    Some(json!({
+        "profile": profile,
+        "bible": rules.get("bible").and_then(|x| x.as_str()),
+    }))
+}
+
+fn file_modified(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// The StepForge Polisher's report for an exported song folder, for the Results
+/// screen showing `difficulty`: where `polisher/report.html` is, how many edits
+/// each difficulty took, and whether what the screen shows of this difficulty
+/// is the polished chart.
+///
+/// A current engine writes `report.json` again once the charts are polished:
+/// the polished charts' counters, gates and previews, a `polish` entry in each
+/// chart's row and one for the folder (`polish_stage.refresh_report`). That
+/// is what is read. A section re-roll replaces the chart's row, and its entry
+/// goes with it (`thisChart` is then false); a later export writes a new
+/// `report.json` with no `polish` in it at all, and the answer is None.
+///
+/// An engine from before that polished after it had written `report.json`
+/// and never wrote the file again. Its folder is recognised by the report
+/// being the newer of the two (an older one belongs to an earlier export),
+/// and what the screen shows is then the chart before the polish
+/// (`refreshed` false).
+///
+/// So is a run that was stopped between the polish and that second write
+/// (Cancel is a kill, and rendering the previews takes seconds): the charts
+/// are polished and stamped, and `chart_model.polished` in `report.json`
+/// says so, with no `polish` beside it.
+///
+/// None when the folder was never polished, or was exported again since.
+fn polish_summary(dir: &Path, report: &Value, difficulty: &str) -> Option<Value> {
+    let folder = dir.join("polisher");
+    let html = folder.join("report.html");
+    let polished = file_modified(&html)?;
+    if let Some(block) = report.get("polish").filter(|p| p.is_object()) {
+        let rows = report.get("charts").and_then(|c| c.as_object());
+        let entry = |slot: &str| rows.and_then(|r| r.get(slot)).and_then(|row| row.get("polish"));
+        let charts: Vec<Value> = rows
+            .map(|r| {
+                r.iter()
+                    .filter_map(|(slot, row)| {
+                        let p = row.get("polish")?;
+                        Some(json!({"slot": slot, "status": p.get("status"),
+                                    "editsAccepted": p.get("edits_accepted")}))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let this = entry(difficulty);
+        return Some(json!({
+            "report": html.to_string_lossy(),
+            "profile": block.get("profile"),
+            "polisher": block.get("polisher"),
+            "charts": charts,
+            "thisChart": this.is_some(),
+            "refreshed": this
+                .map(|p| p.get("refreshed").and_then(|x| x.as_bool()) != Some(false))
+                .unwrap_or(false),
+        }));
+    }
+    let exported = file_modified(&dir.join("report.json"))?;
+    let stamped_polished = report
+        .get("chart_model")
+        .and_then(|m| m.get("polished"))
+        .and_then(|p| p.as_bool())
+        == Some(true);
+    if polished < exported && !stamped_polished {
+        return None;
+    }
+    let summary = read_json(&folder.join("summary.json")).unwrap_or(Value::Null);
+    let charts: Vec<Value> = summary
+        .get("charts")
+        .and_then(|c| c.as_array())
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    json!({"slot": c.get("slot"), "status": c.get("status"),
+                           "editsAccepted": c.get("edits_accepted")})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(json!({
+        "report": html.to_string_lossy(),
+        "profile": summary.get("profile"),
+        "polisher": summary.get("polisher"),
+        "charts": charts,
+        "thisChart": true,
+        "refreshed": false,
+    }))
 }
 
 /// Normalized per-difficulty result, whichever target produced it.
@@ -1183,6 +1438,7 @@ pub fn get_result(
                 .or_else(|| critic.get("notes").and_then(|x| x.as_str())),
             "humanReview": critic.get("human_review").and_then(|x| x.as_bool()).unwrap_or(false),
             "gates": gates_from(&metrics),
+            "gateRules": gate_rules_from(&metrics),
             "metrics": metrics,
             "notes": metrics.get("event_count").and_then(|x| x.as_u64()),
             "designNotes": qa.get("design_notes").cloned().unwrap_or(Value::Null),
@@ -1230,6 +1486,10 @@ pub fn get_result(
             // Stream mode, …) and what Stream mode laid out, when it was on.
             "options": chart.pointer("/engine/options"),
             "stream": chart.pointer("/engine/rhythm/stream"),
+            // A polished chart: its tech counters as the polisher counts
+            // them, and the counts of the chart it was polished from.
+            "tech": chart.get("tech"),
+            "polishBase": chart.pointer("/polish/base"),
         })
     };
 
@@ -1242,6 +1502,7 @@ pub fn get_result(
             .or_else(|| critic.get("notes").and_then(|x| x.as_str())),
         "humanReview": critic.get("human_review").and_then(|x| x.as_bool()).unwrap_or(false),
         "gates": gates_from(&metrics),
+        "gateRules": gate_rules_from(&metrics),
         "metrics": metrics,
         "notes": chart.get("notes").and_then(|x| x.as_u64()),
         "designNotes": design.get("design_notes").cloned().unwrap_or(Value::Null),
@@ -1251,6 +1512,9 @@ pub fn get_result(
         "mode": report.get("mode"),
         "outDir": dir.to_string_lossy(),
         "extra": extra,
+        "polish": polish_summary(&dir, &report, &difficulty),
+        // The release the charts are stamped as (`stepforge --chart-model`).
+        "chartModel": report.get("chart_model").filter(|m| m.is_object()),
     }))
 }
 
@@ -2840,6 +3104,532 @@ mod tests {
             ..Default::default()
         });
         assert!(bad.unwrap_err().contains("'swagger'"));
+    }
+
+    /// The polish stage is asked for with its own flags, whichever engine
+    /// charts the song: after the engine's flags, before `--force` and
+    /// `--backend`.
+    #[test]
+    fn polish_is_sent_as_flags_to_a_current_cli() {
+        let d = diffs(&["easy", "hard"]);
+        let args = stepforge_args(&StepforgeRun {
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("deterministic"),
+            polish: true,
+            polish_profile: Some("itg_tech"),
+            polish_stems: Some("demucs"),
+            polish_notes: Some("basic_pitch"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&args),
+            "stepforge --track neon --difficulties easy,hard --engine deterministic \
+             --polish --polish-profile itg_tech --polish-stems demucs \
+             --polish-notes basic_pitch --backend local"
+        );
+
+        let neural = stepforge_args(&StepforgeRun {
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("neural"),
+            style_preset: Some("casual_flow"),
+            reanalyze: true,
+            polish: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&neural),
+            "stepforge --track neon --difficulties easy,hard --engine neural \
+             --style-preset casual_flow --polish --polish-profile sm_casual \
+             --polish-stems off --polish-notes off --force --backend local"
+        );
+    }
+
+    /// Off is the default, and off sends nothing: not the flag, and not the
+    /// choices saved beside it, which are not even looked at.
+    #[test]
+    fn polish_off_sends_no_polish_flags() {
+        let d = diffs(&["easy", "hard"]);
+        let args = stepforge_args(&StepforgeRun {
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("llm"),
+            polish: false,
+            polish_profile: Some("not_a_profile"),
+            polish_stems: Some("demucs"),
+            polish_notes: Some("basic_pitch"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&args),
+            "stepforge --track neon --difficulties easy,hard --engine llm --backend local"
+        );
+    }
+
+    /// A choice that was never made (None, or the "" an unset setting is saved
+    /// as) is the default; anything else has to be one the engine accepts.
+    #[test]
+    fn polish_choices_are_checked_before_anything_is_spawned() {
+        let d = diffs(&["hard"]);
+        let run = |profile: Option<&'static str>,
+                   stems: Option<&'static str>,
+                   notes: Option<&'static str>| {
+            stepforge_args(&StepforgeRun {
+                track_id: "neon",
+                difficulties: &d,
+                engine: Some("deterministic"),
+                polish: true,
+                polish_profile: profile,
+                polish_stems: stems,
+                polish_notes: notes,
+                ..Default::default()
+            })
+        };
+        for blank in [None, Some(""), Some("  ")] {
+            let args = run(blank, blank, blank).unwrap();
+            assert!(args.contains(&"--polish".to_string()));
+            assert_eq!(flag(&args, "--polish-profile"), Some("sm_casual"));
+            assert_eq!(flag(&args, "--polish-stems"), Some("off"));
+            assert_eq!(flag(&args, "--polish-notes"), Some("off"));
+        }
+        for profile in POLISH_PROFILES {
+            let args = run(Some(profile), None, None).unwrap();
+            assert_eq!(flag(&args, "--polish-profile"), Some(profile));
+        }
+        let padded = run(Some(" ddr "), Some(" demucs "), None).unwrap();
+        assert_eq!(flag(&padded, "--polish-profile"), Some("ddr"));
+        assert_eq!(flag(&padded, "--polish-stems"), Some("demucs"));
+
+        for (profile, stems, notes, what) in [
+            (Some("itg"), None, None, "profile"),
+            (Some("SM_CASUAL"), None, None, "profile"),
+            (Some("--set"), None, None, "profile"),
+            (None, Some("spleeter"), None, "stems backend"),
+            (None, Some("basic_pitch"), None, "stems backend"),
+            (None, None, Some("demucs"), "notes backend"),
+        ] {
+            let err = run(profile, stems, notes).unwrap_err();
+            assert!(err.contains(&format!("is not a polish {what}")), "{err}");
+        }
+    }
+
+    /// An engine from before `--engine` has no `--polish` either, and is never
+    /// sent one: the song is charted unpolished rather than not at all. The
+    /// request is checked all the same.
+    #[test]
+    fn a_legacy_cli_is_never_sent_polish_flags() {
+        let d = diffs(&["easy", "hard"]);
+        let run = |profile: &'static str| {
+            stepforge_args(&StepforgeRun {
+                track_id: "neon",
+                difficulties: &d,
+                engine: Some("deterministic"),
+                polish: true,
+                polish_profile: Some(profile),
+                polish_stems: Some("demucs"),
+                cli: CliSupport::Legacy,
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            line(&run("ddr").unwrap()),
+            "stepforge --track neon --difficulties easy,hard --deterministic --backend local"
+        );
+        assert!(run("nope").unwrap_err().contains("is not a polish profile"));
+    }
+
+    /// The GUI request carries the polish choice into the stepforge argv, and
+    /// into no other target's.
+    #[test]
+    fn generate_requests_carry_the_polish_choice() {
+        let d = diffs(&["hard"]);
+        let args = generate_args(&GenerateRequest {
+            target: "stepforge",
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("neural"),
+            polish: true,
+            polish_profile: Some("keyboard"),
+            polish_stems: Some("demucs"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&args),
+            "stepforge --track neon --difficulties hard --engine neural --polish \
+             --polish-profile keyboard --polish-stems demucs --polish-notes off --backend local"
+        );
+        assert!(generate_args(&GenerateRequest {
+            target: "stepforge",
+            track_id: "neon",
+            difficulties: &d,
+            polish: true,
+            polish_notes: Some("crepe"),
+            ..Default::default()
+        })
+        .unwrap_err()
+        .contains("is not a polish notes backend"));
+
+        let native = diffs(&["standard"]);
+        let chart = generate_args(&GenerateRequest {
+            target: "native",
+            track_id: "neon",
+            difficulties: &native,
+            polish: true,
+            polish_profile: Some("ddr"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(line(&chart), "chart --track neon --difficulty standard --backend local");
+    }
+
+    /// The lists here are the engine's own argparse choices (`polish_stage.py`):
+    /// a value one side accepts and the other does not fails every polished run.
+    #[test]
+    fn polish_choices_match_the_engine() {
+        fn tuple(items: &[&str]) -> String {
+            let quoted: Vec<String> = items.iter().map(|s| format!("\"{s}\"")).collect();
+            format!("({})", quoted.join(", "))
+        }
+        let src = std::fs::read_to_string(repo().join("tools/beatforge/polish_stage.py")).unwrap();
+        for (name, choices) in [
+            ("PROFILES", tuple(&POLISH_PROFILES)),
+            ("STEMS", tuple(&POLISH_STEMS)),
+            ("NOTES", tuple(&POLISH_NOTES)),
+        ] {
+            assert!(src.contains(&format!("{name} = {choices}")), "{name} = {choices}");
+        }
+    }
+
+    /// A named model is sent as `--chart-model`. Flow v1.9 polishes without
+    /// being told to twice (`--polish` is the flag for when NO model is named);
+    /// Flow v1.6 sends its name and nothing about the polisher.
+    #[test]
+    fn the_chart_model_is_sent_and_decides_the_polish() {
+        let d = diffs(&["easy", "hard"]);
+        let run = |model: Option<&'static str>, polish: bool| {
+            stepforge_args(&StepforgeRun {
+                track_id: "neon",
+                difficulties: &d,
+                engine: Some("neural"),
+                style_preset: Some("casual_flow"),
+                chart_model: model,
+                polish,
+                polish_profile: Some("ddr"),
+                ..Default::default()
+            })
+        };
+        for polish in [false, true] {
+            assert_eq!(
+                line(&run(Some("flow-v1.9"), polish).unwrap()),
+                "stepforge --track neon --difficulties easy,hard --engine neural \
+                 --style-preset casual_flow --chart-model flow-v1.9 --polish-profile ddr \
+                 --polish-stems off --polish-notes off --backend local"
+            );
+        }
+        assert_eq!(
+            line(&run(Some("flow-v1.6"), false).unwrap()),
+            "stepforge --track neon --difficulties easy,hard --engine neural \
+             --style-preset casual_flow --chart-model flow-v1.6 --backend local"
+        );
+        // Classic is never polished: asking for both is a mistake, said before
+        // anything is spawned rather than by the engine's argparse.
+        let both = run(Some("flow-v1.6"), true).unwrap_err();
+        assert!(both.contains("flow-v1.6") && both.contains("never polished"), "{both}");
+        // no model named (None, or the "" of an unset setting): as before
+        for blank in [None, Some(""), Some("  ")] {
+            assert!(flag(&run(blank, false).unwrap(), "--chart-model").is_none());
+            let polished = run(blank, true).unwrap();
+            assert!(flag(&polished, "--chart-model").is_none());
+            assert!(polished.contains(&"--polish".to_string()));
+        }
+        assert_eq!(flag(&run(Some(" flow-v1.9 "), false).unwrap(), "--chart-model"), Some("flow-v1.9"));
+        for bad in ["flow-v2", "v1.9", "FLOW-V1.9", "--polish"] {
+            let err = run(Some(bad), false).unwrap_err();
+            assert!(err.contains("is not a chart model"), "{err}");
+        }
+        // Flow v1.9's polish choices are checked like any other polish
+        let err = stepforge_args(&StepforgeRun {
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("neural"),
+            chart_model: Some("flow-v1.9"),
+            polish_profile: Some("casual"),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err.contains("is not a polish profile"), "{err}");
+    }
+
+    /// An engine from before `--engine` has no `--chart-model`: it charts the
+    /// song as it always did. The GUI request carries the model like the rest.
+    #[test]
+    fn the_chart_model_reaches_a_current_cli_only_and_only_stepforge() {
+        let d = diffs(&["hard"]);
+        let legacy = stepforge_args(&StepforgeRun {
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("deterministic"),
+            chart_model: Some("flow-v1.9"),
+            cli: CliSupport::Legacy,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&legacy),
+            "stepforge --track neon --difficulties hard --deterministic --backend local"
+        );
+        let gui = generate_args(&GenerateRequest {
+            target: "stepforge",
+            track_id: "neon",
+            difficulties: &d,
+            engine: Some("neural"),
+            chart_model: Some("flow-v1.9"),
+            polish: true,
+            polish_profile: Some("keyboard"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            line(&gui),
+            "stepforge --track neon --difficulties hard --engine neural --chart-model flow-v1.9 \
+             --polish-profile keyboard --polish-stems off --polish-notes off --backend local"
+        );
+        let native = diffs(&["standard"]);
+        let chart = generate_args(&GenerateRequest {
+            target: "native",
+            track_id: "neon",
+            difficulties: &native,
+            chart_model: Some("flow-v1.9"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(line(&chart), "chart --track neon --difficulty standard --backend local");
+    }
+
+    /// The models here are the engine's own (`chart_model.py`), the app's
+    /// default first, and the polished one is the one the engine polishes.
+    #[test]
+    fn chart_models_match_the_engine() {
+        let src = std::fs::read_to_string(repo().join("tools/beatforge/chart_model.py")).unwrap();
+        assert!(src.contains(r#"FLOW_V19 = ChartModel("flow-v1.9", "StepForge Flow v1.9", True)"#));
+        assert!(src.contains(r#"FLOW_V16 = ChartModel("flow-v1.6", "StepForge Flow v1.6", False)"#));
+        assert!(src.contains("CHART_MODELS = {m.id: m for m in (FLOW_V19, FLOW_V16)}"));
+        assert_eq!(CHART_MODELS, ["flow-v1.9", "flow-v1.6"]);
+        assert_eq!(POLISHED_MODEL, "flow-v1.9");
+        // and the frontend offers the same two, in the same order
+        let ui = std::fs::read_to_string(repo().join("desktop/src/lib/polish.ts")).unwrap();
+        let (a, b) = (ui.find(r#"key: "flow-v1.9""#).unwrap(), ui.find(r#"key: "flow-v1.6""#).unwrap());
+        assert!(a < b);
+    }
+
+    /// The Results screen is offered a polish report only while it describes
+    /// the charts in the folder. An engine from before report.json was written
+    /// again after the polish: the report has to be the newer of the two, and
+    /// what the screen shows is then the chart before the polish.
+    #[test]
+    fn a_polish_report_from_an_older_engine_is_offered_only_while_it_is_current() {
+        fn stamp(p: &Path, secs: u64) {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        }
+        let f = fixture("polish");
+        let dir = f.0.join("build/stepmania/song");
+        let export = dir.join("report.json");
+        let report = dir.join("polisher/report.html");
+        let summary = dir.join("polisher/summary.json");
+        let exported = json!({"charts": {"easy": {"notes": 40}, "hard": {"notes": 90}}});
+
+        // Exported, never polished.
+        write(&export, &exported.to_string());
+        assert!(polish_summary(&dir, &exported, "easy").is_none());
+
+        // Polished after the export: the report, and the edits per difficulty.
+        write(&report, "<html></html>");
+        write(
+            &summary,
+            r#"{"profile": "ddr", "polisher": "0.3.0", "charts": [
+                {"slot": "easy", "status": "polished", "edits_accepted": 29, "score_after": 0.71},
+                {"slot": "hard", "status": "unchanged", "edits_accepted": 0}]}"#,
+        );
+        stamp(&export, 1_700_000_000);
+        stamp(&report, 1_700_000_010);
+        let p = polish_summary(&dir, &exported, "easy").unwrap();
+        assert_eq!(Path::new(p["report"].as_str().unwrap()), report.as_path());
+        assert_eq!(p["profile"], json!("ddr"));
+        assert_eq!(p["polisher"], json!("0.3.0"));
+        assert_eq!(
+            p["charts"],
+            json!([
+                {"slot": "easy", "status": "polished", "editsAccepted": 29},
+                {"slot": "hard", "status": "unchanged", "editsAccepted": 0}
+            ])
+        );
+        // the chart is the polished one; the numbers beside it are not
+        assert_eq!(p["thisChart"], json!(true));
+        assert_eq!(p["refreshed"], json!(false));
+
+        // A summary that cannot be read: still the report, with nothing to count.
+        write(&summary, "{");
+        let bare = polish_summary(&dir, &exported, "easy").unwrap();
+        assert_eq!(bare["profile"], Value::Null);
+        assert_eq!(bare["charts"], json!([]));
+
+        // Exported again since (without polish, or a section re-roll): the
+        // report on disk is about charts that are gone.
+        stamp(&export, 1_700_000_020);
+        assert!(polish_summary(&dir, &exported, "easy").is_none());
+
+        // Stopped between the polish and the second write of report.json
+        // (Cancel is a kill): the engine had stamped the polished charts and
+        // said so in the file, which makes it the newer of the two. Still
+        // offered, and still not the numbers of the polished chart.
+        let stopped = json!({"charts": {"easy": {"notes": 40}, "hard": {"notes": 90}},
+                             "chart_model": {"asked": "flow-v1.9", "id": "flow-v1.9",
+                                             "label": "StepForge Flow v1.9", "polished": true}});
+        let p = polish_summary(&dir, &stopped, "easy").unwrap();
+        assert_eq!(p["thisChart"], json!(true));
+        assert_eq!(p["refreshed"], json!(false));
+        // The model's own chart, stamped as such, with an old report beside it: not offered.
+        let classic = json!({"charts": {"easy": {"notes": 40}},
+                             "chart_model": {"asked": "flow-v1.6", "id": "flow-v1.6",
+                                             "label": "StepForge Flow v1.6", "polished": false}});
+        assert!(polish_summary(&dir, &classic, "easy").is_none());
+    }
+
+    /// A current engine writes report.json again from the polished charts and
+    /// says so in it. The file is then the NEWER of the two, and what is
+    /// offered is read from it: per chart, so a re-rolled chart drops out.
+    #[test]
+    fn a_gate_judged_by_the_profile_says_its_limit_and_why_it_failed() {
+        // what the engine writes for a polished chart (tools/beatforge/bible_gates.py)
+        let metrics = json!({
+            "gates": {"onset_alignment": true, "hold_share": false, "flow_ceiling": true},
+            "gate_rules": {
+                "rulebook": "step_bible", "bible": "0.3.0", "polisher": "0.3.2",
+                "profile": "sm_casual",
+                "generator": {"hold_share": false, "flow_ceiling": false},
+                "hold_share": {
+                    "pass": false, "holds": 24, "arrows": 296, "per_100": 8.11, "limit": 8,
+                    "rule": "at most 8 held notes per 100 arrows",
+                    "why": ["24 held notes in 296 arrows: 8 per 100 allows 23"]
+                },
+                "flow_ceiling": {
+                    "pass": true, "hard_faults": {},
+                    "rule": "no step the profile forbids at this difficulty", "why": []
+                }
+            }
+        });
+        let gates = gates_from(&metrics);
+        let gate = |name: &str| gates.iter().find(|g| g["name"] == name).unwrap().clone();
+        assert_eq!(gate("hold_share")["pass"], false);
+        assert_eq!(gate("hold_share")["rule"], "at most 8 held notes per 100 arrows");
+        assert_eq!(
+            gate("hold_share")["why"],
+            json!(["24 held notes in 296 arrows: 8 per 100 allows 23"])
+        );
+        assert_eq!(gate("flow_ceiling")["pass"], true);
+        assert_eq!(gate("flow_ceiling")["why"], json!([]));
+        // a gate the profile has no say in is a name and a verdict, as it always was
+        assert_eq!(gate("onset_alignment"), json!({"name": "onset_alignment", "pass": true}));
+        assert_eq!(
+            gate_rules_from(&metrics),
+            Some(json!({"profile": "sm_casual", "bible": "0.3.0"}))
+        );
+    }
+
+    #[test]
+    fn the_gates_of_an_unpolished_chart_are_the_generators_own() {
+        // Flow v1.6 — Classic, and any report from an engine before the profile gates
+        let metrics = json!({"gates": {"hold_share": true, "flow_ceiling": false}});
+        assert_eq!(
+            gates_from(&metrics),
+            vec![
+                json!({"name": "flow_ceiling", "pass": false}),
+                json!({"name": "hold_share", "pass": true}),
+            ]
+        );
+        assert_eq!(gate_rules_from(&metrics), None);
+        assert_eq!(gate_rules_from(&Value::Null), None);
+        assert!(gates_from(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_polish_report_is_read_from_the_refreshed_export() {
+        fn stamp(p: &Path, secs: u64) {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        }
+        let f = fixture("polish-refreshed");
+        let dir = f.0.join("build/stepmania/song");
+        let export = dir.join("report.json");
+        let report = dir.join("polisher/report.html");
+        let folder = json!({"polisher": "0.3.2", "profile": "sm_casual", "stems": "off",
+                            "notes": "off", "sliders": [], "report": "polisher/report.html",
+                            "base": "polisher/base"});
+        let mut refreshed = json!({
+            "polish": folder,
+            "charts": {
+                "easy": {"notes": 165, "polish": {"status": "polished", "edits_accepted": 9,
+                                                  "base": {"notes": 166}}},
+                "medium": {"notes": 221, "polish": {"status": "unchanged", "edits_accepted": 0}},
+                "hard": {"notes": 293, "polish": {"status": "polished", "edits_accepted": 54,
+                                                  "refreshed": false, "base": {"notes": 293}}},
+            }
+        });
+        write(&report, "<html></html>");
+        write(&export, &refreshed.to_string());
+        stamp(&report, 1_700_000_010);
+        stamp(&export, 1_700_000_012); // written after the polish, and still current
+
+        let p = polish_summary(&dir, &refreshed, "easy").unwrap();
+        assert_eq!(Path::new(p["report"].as_str().unwrap()), report.as_path());
+        assert_eq!(p["profile"], json!("sm_casual"));
+        assert_eq!(p["polisher"], json!("0.3.2"));
+        let mut charts = p["charts"].as_array().unwrap().clone();
+        charts.sort_by_key(|c| c["editsAccepted"].as_u64());
+        assert_eq!(
+            charts,
+            vec![
+                json!({"slot": "medium", "status": "unchanged", "editsAccepted": 0}),
+                json!({"slot": "easy", "status": "polished", "editsAccepted": 9}),
+                json!({"slot": "hard", "status": "polished", "editsAccepted": 54}),
+            ]
+        );
+        assert_eq!((&p["thisChart"], &p["refreshed"]), (&json!(true), &json!(true)));
+        // a chart the polisher left alone is described by its row as it was
+        let unchanged = polish_summary(&dir, &refreshed, "medium").unwrap();
+        assert_eq!(unchanged["refreshed"], json!(true));
+        // a chart the engine could not re-read says so
+        let stale = polish_summary(&dir, &refreshed, "hard").unwrap();
+        assert_eq!((&stale["thisChart"], &stale["refreshed"]), (&json!(true), &json!(false)));
+
+        // A section of Easy is re-rolled: its row is replaced, and its entry with it.
+        refreshed["charts"]["easy"] = json!({"notes": 170});
+        let rerolled = polish_summary(&dir, &refreshed, "easy").unwrap();
+        assert_eq!((&rerolled["thisChart"], &rerolled["refreshed"]), (&json!(false), &json!(false)));
+        assert_eq!(rerolled["charts"].as_array().unwrap().len(), 2);
+        assert_eq!(polish_summary(&dir, &refreshed, "hard").unwrap()["thisChart"], json!(true));
+
+        // Exported again without a polish: a new report.json, with no word of one.
+        let again = json!({"charts": {"easy": {"notes": 166}}});
+        stamp(&export, 1_700_000_030);
+        assert!(polish_summary(&dir, &again, "easy").is_none());
+        // ... and with the polisher's folder gone there is nothing to open.
+        std::fs::remove_file(&report).unwrap();
+        assert!(polish_summary(&dir, &refreshed, "hard").is_none());
     }
 
     /// Re-generating a range: `--regenerate` plus what was set for that range.

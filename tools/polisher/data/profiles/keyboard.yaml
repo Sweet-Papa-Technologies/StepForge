@@ -1,0 +1,29 @@
+# keyboard — four keys, two hands. Jacks, jumpstream, handstream and chordjacks are allowed;
+# accents become chords; there is no body to turn.
+id: keyboard
+name: Keyboard
+footing:
+  model: hands
+passes:
+  P06_rolls: {state: "off"}
+  P07_accents: {state: "on", chord_size: 2, crash_chord_size: 3}
+  P11_streams: {state: "on"}
+  P14_bodyflow: {state: "off"}
+  P15_tech: {state: "off"}
+  P16_mines: {state: "on"}
+gates:
+  hazard:
+    always: [mine_spacing, no_long_jack, snap_consistency, anti_orphan_island, no_lead_in]
+    max_jack_notes: 6
+    jump_neighbour_ticks: {beginner: 48, easy: 24, medium: 0, hard: 0, challenge: 0}
+difficulty:
+  jump_shapes: {}
+weights:
+  facing_match: 0.0
+cues:
+  fast_jacks: "off"                 # a jack is a key pressed twice: no fault on a keyboard
+  jump_excess: "off"                # chords are not budgeted here
+  # A staccato hit, the mines pass's second cue beside the cut-off: a hit at least this strong with
+  # no sound a quarter as strong for a beat after it. Provisional: first values, not tuned and not
+  # play-tested.
+  staccato: {min_strength: 0.6, gap_beats: 1.0, quiet_ratio: 0.25}

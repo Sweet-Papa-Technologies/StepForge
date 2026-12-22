@@ -14,6 +14,35 @@ credits: `CREDITS.csv`.
 | Runtime | numpy + scipy + simfile + onnxruntime; no PyTorch |
 | Stems | not trained with stems (`trained_with_stems: false`); the stem channels are zero |
 
+## Flow v1.9 is this model plus the StepForge Polisher
+
+The app offers two chart models, and both run the weights described here:
+
+- **Flow v1.6 — Classic** is this model's chart exactly as it writes it
+  (`beatforge stepforge --chart-model flow-v1.6`).
+- **Flow v1.9**, the app's default, is the same chart passed through the
+  StepForge Polisher (`tools/polisher`, `--chart-model flow-v1.9`): a
+  rule-based second pass that listens to the song again and edits the chart.
+  It is not a neural model and adds no weights.
+
+Nothing in this folder changed for v1.9: `model_meta.json` still says version
+1.6, and the files are the v1.6 files byte for byte. Everything below (training
+data, results, memorization check, speed) describes the model, and so
+describes Classic. A v1.9 chart has different notes from the chart measured
+here, and has not been scored on the 180-song benchmark.
+
+The QA gates quoted below are the generator's own limits on its own chart. A
+v1.9 chart is judged differently on two of them: its held notes and its foot
+flow are checked against the limits of the player profile it was polished
+for (the Step Bible's, in `tools/polisher/data`), so a v1.9 pass rate and the
+ones below are not the same measurement.
+
+Each chart is stamped with the release that made it: its description and its
+`.ssc` credit read `StepForge Flow v1.9` or `StepForge Flow v1.6`, and the
+song's credit adds `(AI-generated)`. Without `--chart-model` the engine
+writes what it always has, `StepForge (AI-generated)`, and nothing else in the
+simfiles differs.
+
 ## What changed from v1.5
 
 **No retraining.** v1.6 uses v1.5's weights. Three things changed in how a

@@ -21,6 +21,11 @@ export interface Job {
   stage: number;
   costEst: number | null;
   startedAt: number;
+  /** A generation that was asked to polish its charts: one more stage. */
+  polish: boolean;
+  /** The engine's own line when the polish did not happen (failed, or the
+   *  polisher could not be loaded). The charts are then the unpolished export. */
+  polishIssue: string | null;
 }
 
 /** Mirrors the stages the engine actually prints while charting. */
@@ -31,6 +36,19 @@ export const GEN_STAGES = [
   "Check every step & repair",
   "Previews & save",
 ] as const;
+
+/** The optional sixth stage, shown for a run that asked for it (`genStages`).
+ *  The engine prints it as `[polish] …` lines after the export line. */
+export const POLISH_STAGE = "Polish the charts (StepForge Polisher)";
+
+/** The stages of a generation: the engine's five, then the polish if asked for. */
+export function genStages(polish: boolean | undefined): readonly string[] {
+  return polish ? [...GEN_STAGES, POLISH_STAGE] : GEN_STAGES;
+}
+
+/** `[polish] my_song: FAILED — …; the exported chart is unchanged` (or
+ *  `skipped — …`): the one line the engine prints when a polish did not happen. */
+const POLISH_ISSUE_RE = /\[polish\] .*: (FAILED|skipped) — /;
 
 const COST_RE = /\$([0-9]+\.[0-9]+)/;
 
@@ -46,6 +64,10 @@ const JOB_LABEL: Record<string, string> = {
 /** Map a real engine log line onto a pipeline stage. Stages only move forward. */
 function inferStage(line: string, current: number): number {
   const l = line.toLowerCase();
+  // The polish stage comes after everything else, and is checked first: its
+  // lines name passes ("P00_flow_repair") and end in " -> report.html", which
+  // must not be read as the engine's own repair and save stages.
+  if (l.includes("[polish]")) return Math.max(current, GEN_STAGES.length);
   if (l.includes("rendering previews") || l.includes("done —") || l.includes("[stepforge]") || l.includes("[saberforge]") || l.includes(" -> "))
     return Math.max(current, 4);
   if (l.includes("repair") || l.includes("validate") || l.includes("gates")) return Math.max(current, 3);
@@ -139,7 +161,13 @@ export const useEngine = defineStore("engine", {
           j.running = false;
           j.code = e.payload.code;
           j.success = e.payload.success;
-          if (e.payload.success && j.kind === "generate") j.stage = GEN_STAGES.length;
+          // Every stage done. The polish stage counts only when it ran and
+          // said nothing went wrong: the stage is reached only by a `[polish]`
+          // line, which an engine from before the polish stage never prints.
+          if (e.payload.success && j.kind === "generate") {
+            const polished = j.polish && j.stage >= GEN_STAGES.length && !j.polishIssue;
+            j.stage = GEN_STAGES.length + (polished ? 1 : 0);
+          }
 
           const what = JOB_LABEL[j.kind] ?? j.kind;
           const who = j.trackId ? ` — ${j.trackId}` : "";
@@ -163,8 +191,12 @@ export const useEngine = defineStore("engine", {
         if (!j || !buf.length) continue;
         let stage = j.stage;
         let cost = j.costEst;
+        let polishIssue = j.polishIssue;
         for (const l of buf) {
-          if (j.kind === "generate") stage = inferStage(l.line, stage);
+          if (j.kind === "generate") {
+            stage = inferStage(l.line, stage);
+            if (POLISH_ISSUE_RE.test(l.line)) polishIssue = l.line.trim();
+          }
           const m = l.line.match(COST_RE);
           if (m) cost = parseFloat(m[1]);
         }
@@ -172,14 +204,16 @@ export const useEngine = defineStore("engine", {
         if (j.lines.length > MAX_LINES) j.lines.splice(0, j.lines.length - MAX_LINES);
         if (stage !== j.stage) j.stage = stage;
         if (cost !== j.costEst) j.costEst = cost;
+        if (polishIssue !== j.polishIssue) j.polishIssue = polishIssue;
       }
       pending.clear();
     },
-    _make(kind: Job["kind"], trackId?: string): Job {
+    _make(kind: Job["kind"], trackId?: string, polish = false): Job {
       const id = newJobId();
       const job: Job = {
         id, kind, trackId, lines: [], running: true,
         code: null, success: null, stage: 0, costEst: null, startedAt: Date.now(),
+        polish, polishIssue: null,
       };
       this.jobs[id] = job;
       void notify(
@@ -213,8 +247,16 @@ export const useEngine = defineStore("engine", {
       stylePreset?: string | null;
       styleJson?: string | null;
       optionsJson?: string | null;
+      /** The Flow release, and with it the polish (lib/polish.polishRequest). */
+      chartModel?: string | null;
+      polish?: boolean;
+      polishProfile?: string | null;
+      polishStems?: string | null;
+      polishNotes?: string | null;
     }): Promise<Job> {
-      const job = this._make("generate", opts.trackId);
+      // Only the StepMania target has a polish stage (the Rust side sends the
+      // flags for no other), so only such a run shows one.
+      const job = this._make("generate", opts.trackId, opts.polish === true && opts.target === "stepforge");
       try {
         await api.generateCharts({ jobId: job.id, ...opts });
       } catch (err) {

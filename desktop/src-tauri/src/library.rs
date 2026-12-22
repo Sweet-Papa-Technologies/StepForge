@@ -132,10 +132,18 @@ pub fn is_work_file(name: &str) -> bool {
             .any(|suffix| name.ends_with(suffix))
 }
 
+/// The engine's own working folders in an emitted song folder: `polisher/`,
+/// where the polish stage keeps the chart as the model wrote it, its notes on
+/// the song and its report (about 2.5 MB per song, and two more copies of the
+/// simfiles). The app opens the report from `build/`; a game never does.
+pub fn is_work_dir(name: &str) -> bool {
+    name == "polisher"
+}
+
 /// Copy an emitted song folder to where a game (or a person) will use it:
-/// the charts, the music and the artwork, without the engine's working files.
-/// Working files an older version copied into `dest` are removed, so
-/// installing a song again also cleans it up.
+/// the charts, the music and the artwork, without the engine's working files
+/// and folders. Working files an older version copied into `dest` are
+/// removed, so installing a song again also cleans it up.
 pub fn copy_song_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dest)?;
     for e in std::fs::read_dir(src)? {
@@ -143,7 +151,9 @@ pub fn copy_song_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
         let from = e.path();
         let to = dest.join(e.file_name());
         if from.is_dir() {
-            copy_song_folder(&from, &to)?;
+            if !is_work_dir(&e.file_name().to_string_lossy()) {
+                copy_song_folder(&from, &to)?;
+            }
         } else if !is_work_file(&e.file_name().to_string_lossy()) {
             std::fs::copy(&from, &to)?;
         }
@@ -240,6 +250,12 @@ mod tests {
         std::fs::write(src.join("my_song.ogg"), "audio").unwrap();
         std::fs::write(src.join("my_song-banner.png"), "png").unwrap();
         std::fs::write(src.join("nested/extra.png"), "png").unwrap();
+        // …and the polish stage's folder: the chart before the polish, its report.
+        std::fs::create_dir_all(src.join("polisher/base")).unwrap();
+        for f in ["polisher/report.html", "polisher/my_song.ssc", "polisher/base/my_song.ssc",
+                  "polisher/base/my_song.sm", "polisher/songmap.json"] {
+            std::fs::write(src.join(f), "polisher").unwrap();
+        }
         // …with the engine's working files beside the charts.
         for f in ["report.json", "hard.assist.ogg", "hard.design.json", "hard.critic.json",
                   "hard.qa.json", "hard.notefield.png", "nested/easy.notefield.png"] {
@@ -264,6 +280,7 @@ mod tests {
                   "easy.assist.ogg"] {
             assert!(!dest.join(f).exists(), "{f} is a working file");
         }
+        assert!(!dest.join("polisher").exists(), "the polish stage's folder is not game content");
         assert_eq!(std::fs::read_to_string(dest.join("my_song.sm")).unwrap(), "#TITLE:x;");
         let _ = std::fs::remove_dir_all(&d);
     }

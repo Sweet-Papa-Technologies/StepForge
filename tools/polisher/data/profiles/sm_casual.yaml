@@ -1,0 +1,32 @@
+# sm_casual — home and casual pad players. The default pad profile.
+# Simple crossovers only, short jacks only; spins, tech and hands are denied (Step Bible data file).
+# For players who keep each foot on its own side, run with `--set footing.model=facing_forward`.
+id: sm_casual
+name: StepMania casual pad
+footing:
+  model: alternating
+  costs:
+    # A slow crossover is part of the fun from Medium up. At 5.0 (the price of a jack) the selector
+    # stepped round every one it could; `crossover_fast` still prices a quick one up.
+    crossover: 2.2
+# A crossover alone makes a spot a guess only at Beginner and Easy. From Medium up the chart keeps
+# the crossovers it has; unresolved ones and doublesteps stay hard faults.
+ambiguity:
+  risky:
+    beginner: &guess_low [crossover, doublestep, doublestep_marked, footswitch, sideswitch, spin, facing_away, side_leave]
+    easy: *guess_low
+    medium: &guess_high [doublestep, doublestep_marked, footswitch, sideswitch, spin, facing_away, side_leave]
+    hard: *guess_high
+    challenge: *guess_high
+passes:
+  P06_rolls: {state: "off"}
+  P11_streams: {state: "off"}
+  P14_bodyflow: {state: "on", strength: light}
+  P15_tech: {state: "off"}
+  P16_mines: {state: "off"}
+# Jump rows per 100 notes, by difficulty: the median of 480 human-made charts. (The 75th percentile,
+# 7 / 8 / 10 / 10 / 10, was filled to the brim by the accent pass and played as too many jumps.)
+budgets:
+  jump: {per_100_notes: {beginner: 4, easy: 5, medium: 7, hard: 7.5, challenge: 8}}
+  # Jacks the repeats pass may write (the Bible's default is 2 a section and 4 per 100 notes).
+  jack: {per_section: 1, per_100_notes: 2}

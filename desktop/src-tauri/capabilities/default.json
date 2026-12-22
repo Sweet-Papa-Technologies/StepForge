@@ -6,7 +6,13 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "opener:allow-open-path",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        { "path": "$DATA/StepForge/workspace/build/stepmania/*/polisher/report.html" },
+        { "path": "**/polisher/report.html" }
+      ]
+    },
     "opener:allow-reveal-item-in-dir",
     "dialog:default",
     "dialog:allow-open",

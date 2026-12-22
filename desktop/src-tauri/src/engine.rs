@@ -169,6 +169,19 @@ pub struct Settings {
     /// option names; an ABSENT key is the engine's default, as with the style.
     #[serde(deserialize_with = "lenient_scalar_map")]
     pub neural_options: BTreeMap<String, Value>,
+    /// The StepForge Flow release that charts a song (`stepforge
+    /// --chart-model`): flow-v1.9 | flow-v1.6. Blank, which is what a
+    /// settings.json written before this field existed reads as, is the
+    /// default, flow-v1.9: the Flow v1.6 model followed by the polisher. Only
+    /// the frontend reads it, and names the model in each request.
+    pub chart_model: String,
+    /// Flow v1.9's polisher profile (`--polish-profile`); blank = the default,
+    /// sm_casual.
+    pub polish_profile: String,
+    /// What the polisher listens with, as the Generate screen names it:
+    /// dsp | stems | stems_notes; blank = dsp. Only the frontend reads it, and
+    /// sends the engine the stems and notes backends it stands for.
+    pub polish_backend: String,
     /// The pack name last filed under in the Library, offered again for the
     /// next song and used by a batch run.
     pub last_pack: String,
@@ -1462,6 +1475,36 @@ mod tests {
             serde_json::from_value(json!({"neuralUserPresets": [], "pythonPath": "py"})).unwrap();
         assert!(odd.neural_user_presets.is_empty());
         assert_eq!(odd.python_path, "py");
+    }
+
+    /// The model and polish choices are saved under the keys the Generate
+    /// screen writes, and a settings.json from before they existed reads as
+    /// blank, which the frontend takes as the defaults.
+    #[test]
+    fn the_model_and_polish_choices_round_trip_and_default_to_blank() {
+        use serde_json::json;
+        let old: Settings = serde_json::from_value(json!({"pythonPath": "python3"})).unwrap();
+        assert!(old.chart_model.is_empty());
+        assert!(old.polish_profile.is_empty() && old.polish_backend.is_empty());
+
+        let from_ui: Settings = serde_json::from_value(json!({
+            "chartModel": "flow-v1.6",
+            "polishProfile": "itg_tech",
+            "polishBackend": "stems_notes",
+        }))
+        .unwrap();
+        assert_eq!(from_ui.chart_model, "flow-v1.6");
+        let v = serde_json::to_value(&from_ui).unwrap();
+        assert_eq!(v["chartModel"], json!("flow-v1.6"));
+        assert_eq!(v["polishProfile"], json!("itg_tech"));
+        assert_eq!(v["polishBackend"], json!("stems_notes"));
+
+        // a settings.json from a build that had the polish checkbox: the key
+        // is ignored, not an error
+        let stale: Settings =
+            serde_json::from_value(json!({"polish": true, "polishProfile": "ddr"})).unwrap();
+        assert!(stale.chart_model.is_empty());
+        assert_eq!(stale.polish_profile, "ddr");
     }
 }
 

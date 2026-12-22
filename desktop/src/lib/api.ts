@@ -48,6 +48,15 @@ export const api = {
     styleJson?: string | null;
     /** Neural engine only: decoder options (lib/decodeOptions.optionsJson). */
     optionsJson?: string | null;
+    /** StepMania target only (lib/polish.polishRequest): the Flow release
+     *  that charts the song, which the engine stamps on the charts. Flow v1.9
+     *  polishes them in place once they are written, as the three choices
+     *  below say; Flow v1.6 does not. */
+    chartModel?: string | null;
+    polish?: boolean;
+    polishProfile?: string | null;
+    polishStems?: string | null;
+    polishNotes?: string | null;
   }) => invoke<void>("generate_charts", opts),
   /** Re-roll bars `startBar..endBar` (0-based, end exclusive) of an existing
    *  neural chart in place, starting from the style the chart was generated

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -118,3 +119,22 @@ def test_a_working_install_charts_the_clip_end_to_end():
     assert report["chart"]["ok"] is True and report["chart"]["seconds"] == 20
     assert set(report["chart"]["charts"]) == {"easy", "hard"}
     assert all(n > 0 for n in report["chart"]["charts"].values())
+    # charted with the app's default release: the polisher ran on both
+    assert set(report["chart"]["polish"]) == {"easy", "hard"}
+    assert all(c["status"] for c in report["chart"]["polish"].values())
+
+
+@needs_model
+def test_an_install_whose_polisher_is_missing_fails(tmp_path):
+    """The chart run itself exits 0 there: it keeps the model's charts."""
+    pytest.importorskip("onnxruntime")
+    shutil.copytree(TOOLS / "beatforge", tmp_path / "beatforge",
+                    ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    env = dict(os.environ, PYTHONPATH=str(tmp_path))
+    res = subprocess.run([sys.executable, "-m", "beatforge.selftest", "--json", "--chart",
+                          "--model-dir", str(MODEL)],
+                         capture_output=True, text=True, env=env, cwd=tmp_path, timeout=900)
+    report = json.loads(res.stdout.strip().splitlines()[-1])
+    assert res.returncode == 1 and report["chart"]["ok"] is False
+    assert "Polisher did not run" in report["chart"]["error"]
+    assert "cannot be loaded" in report["chart"]["error"]

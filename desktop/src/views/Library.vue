@@ -6,6 +6,7 @@ import { useLibrary } from "../stores/library";
 import { api } from "../lib/api";
 import { fmtBpm, fmtDuration, fmtSize } from "../lib/format";
 import { optionsJson } from "../lib/decodeOptions";
+import { chartModelOf, polishProfileLabel, polishRequest } from "../lib/polish";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEngine } from "../stores/engine";
 import { useSettings } from "../stores/settings";
@@ -372,6 +373,7 @@ async function startBatch() {
     stylePreset: preset && neural.presets.includes(preset) ? preset : null,
     styleJson: Object.keys(style).length ? JSON.stringify(style) : null,
     optionsJson: optionsJson(settings.value.neuralOptions),
+    polish: polishRequest(settings.value),
     pack: pack || undefined,
     install: batchInstall.value && !!packInfo.value?.songsDirExists,
   });
@@ -526,6 +528,9 @@ async function saveMeta() {
       <span class="text-on-surface">
         Chart the <b>{{ batchTracks.length }}</b> selected {{ batchTracks.length === 1 ? "song" : "songs" }}
         with <b>{{ batchEngineLabel }}</b>, all five difficulties. Songs are analyzed first if they need it.
+        Model: <b>{{ chartModelOf(settings.value.chartModel).label }}</b><template v-if="chartModelOf(settings.value.chartModel).polish">
+          (each chart is polished for {{ polishProfileLabel(settings.value.polishProfile) }})</template>, as set on the
+        Generate screen.
       </span>
       <label class="text-on-surface-variant">Pack</label>
       <div class="w-56 flex"><PackCombobox v-model="batchPack" :options="packOptions" placeholder="Leave songs unfiled" /></div>

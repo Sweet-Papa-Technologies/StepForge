@@ -43,6 +43,7 @@ MODULES = (
     ("simfile", "writing .ssc/.sm files"),
     ("PIL", "chart preview images"),
     ("onnxruntime", "the StepForge Flow model"),
+    ("yaml", "the StepForge Polisher (Flow v1.9)"),
 )
 
 CLIP_SECONDS = 20
@@ -124,28 +125,64 @@ def read_charts(ssc: Path) -> dict:
     return counts
 
 
+def check_polish(song: Path, stamped: bool = True) -> dict:
+    """{difficulty: {"status", "edits_accepted"}} from a song folder charted
+    with the default release, whose last stage is the StepForge Polisher.
+
+    A chart run survives a polisher that cannot load or fails: it keeps the
+    model's charts, says so on one line and exits 0. Right for a user's song,
+    and exactly what an install check must not accept. Raises unless every
+    chart was polished, described again and (`stamped`) signed as polished."""
+    from . import chart_model
+    report = json.loads((song / "report.json").read_text(encoding="utf-8"))
+    if not report.get("polish"):
+        raise RuntimeError("the StepForge Polisher did not run on the test chart")
+    out = {}
+    for d in CLIP_DIFFICULTIES:
+        entry = ((report.get("charts") or {}).get(d) or {}).get("polish") or {}
+        if not entry.get("status"):
+            raise RuntimeError(f"the StepForge Polisher did not look at the {d} chart")
+        if entry.get("refreshed") is False:
+            raise RuntimeError(f"the report of the polished {d} chart was not written")
+        out[d] = {"status": entry["status"], "edits_accepted": entry.get("edits_accepted")}
+    if stamped:
+        stamps = chart_model.stamps_in(song)
+        if stamps != {chart_model.DEFAULT.label}:
+            raise RuntimeError(f"the test chart is stamped {', '.join(sorted(stamps)) or 'nothing'}, "
+                               f"not {chart_model.DEFAULT.label}")
+    return out
+
+
 def check_chart(model_dir=None) -> dict:
-    """Chart the clip through the real command line, in a scratch workspace:
-    to-ogg (libsndfile), analysis (scipy), both networks (onnxruntime), the
-    foot model, .ssc/.sm writing (simfile) and the preview image (Pillow)."""
-    out = {"ok": False, "seconds": CLIP_SECONDS, "charts": {}, "error": None}
+    """Chart the clip through the real command line, in a scratch workspace,
+    with the release the app charts with by default: to-ogg (libsndfile),
+    analysis (scipy), both networks (onnxruntime), the foot model, .ssc/.sm
+    writing (simfile), the preview image (Pillow) and the StepForge Polisher
+    with its data files (PyYAML)."""
+    out = {"ok": False, "seconds": CLIP_SECONDS, "charts": {}, "polish": {}, "error": None}
     package = Path(__file__).resolve().parent
     try:
+        from . import chart_model
         from .adapters.stepmania.neural import infer
         model = infer.resolve_model_dir(model_dir)
+        meta = json.loads((model / infer.META_FILE).read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="stepforge-selftest-") as tmp:
             ws = Path(tmp)
             # The engine works relative to where its code is, so the scratch
-            # workspace gets its own copy of the code (a few hundred KB).
-            shutil.copytree(package, ws / "tools" / "beatforge",
-                            ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+            # workspace gets its own copy of the code (about a MB).
+            # The polisher is a package beside this one; an install without it
+            # is reported by check_polish.
+            for source in (package, package.parent / "polisher"):
+                if source.is_dir():
+                    shutil.copytree(source, ws / "tools" / source.name,
+                                    ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
             for d in ("assets/tracks", "public/assets/tracks", "public/maps", "build"):
                 (ws / d).mkdir(parents=True, exist_ok=True)
             env = dict(os.environ, PYTHONPATH=str(ws / "tools"), PYTHONNOUSERSITE="1",
                        PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
                        BEATFORGE_NEURAL_MODEL_DIR=str(model))
 
-            def run(*args: str) -> None:
+            def run(*args: str) -> str:
                 r = subprocess.run([sys.executable, "-m", "beatforge", *args], cwd=ws, env=env,
                                    capture_output=True, text=True, encoding="utf-8",
                                    errors="replace", timeout=900)
@@ -153,13 +190,16 @@ def check_chart(model_dir=None) -> dict:
                     tail = (r.stderr or r.stdout).strip().splitlines()[-6:]
                     raise RuntimeError(f"`beatforge {args[0]}` exited {r.returncode}: "
                                        + " | ".join(tail))
+                return r.stdout
 
             wav = ws / "assets/tracks/selftest.wav"
             write_clip(wav)
             run("to-ogg", "--in", str(wav), "--out", str(ws / "public/assets/tracks/selftest.ogg"))
             wav.unlink()
-            run("stepforge", "--track", "selftest", "--difficulties", ",".join(CLIP_DIFFICULTIES),
-                "--engine", "neural", "--backend", "local")
+            said = run("stepforge", "--track", "selftest",
+                       "--difficulties", ",".join(CLIP_DIFFICULTIES),
+                       "--engine", "neural", "--backend", "local",
+                       "--chart-model", chart_model.DEFAULT.id)
             song = ws / "build" / "stepmania" / "selftest"
             missing = [n for n in ("selftest.ssc", "selftest.sm", "hard.notefield.png")
                        if not (song / n).is_file()]
@@ -169,6 +209,12 @@ def check_chart(model_dir=None) -> dict:
             empty = [d for d in CLIP_DIFFICULTIES if not out["charts"].get(d)]
             if empty:
                 raise RuntimeError(f"the .ssc has no notes for: {', '.join(empty)}")
+            try:
+                # a candidate model staged for a test build is polished, not stamped
+                out["polish"] = check_polish(song, str(meta.get("version")) == chart_model.BASE_VERSION)
+            except RuntimeError as e:
+                why = [l.strip() for l in said.splitlines() if "[polish]" in l and " — " in l]
+                raise RuntimeError(" | ".join([str(e), *why[-2:]])) from None
             out["ok"] = True
     except BaseException as e:                     # noqa: BLE001
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
@@ -292,7 +338,7 @@ def main(argv=None) -> int:
         print(f"{'model':<14} {'ok ' + str(model.get('version') or '') if model.get('ok') else model.get('error')}")
         if report.get("chart"):
             c = report["chart"]
-            print(f"{'chart':<14} {'ok ' + json.dumps(c['charts']) if c['ok'] else c['error']}")
+            print(f"{'chart':<14} {'ok ' + json.dumps(c['charts']) + ' polished ' + json.dumps(c['polish']) if c['ok'] else c['error']}")
         for e in report["errors"]:
             print(f"FAILED: {e}")
         print("self-test passed" if report["ok"] else "self-test FAILED")

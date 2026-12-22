@@ -1,0 +1,278 @@
+# detectors.yaml — every threshold of the audio analysis (design: Audio analysis; C6).
+#
+#   analysis   the shared front end: spectrogram sizes, band edges, the harmonic/percussive split
+#   default    one set of thresholds per detector (every key a config may override, `state` included)
+#   genres     optional per-genre overrides, merged over `default` when a run names a genre
+#
+# A run's own `detectors: {id: {...}}` entries are merged last. An unknown detector id or key is an
+# error. Times are seconds, lengths are beats unless the key says otherwise; a bar is four beats.
+version: 1
+
+analysis:
+  n_fft: 1024               # fast spectrogram window (samples at 22050 Hz): onsets, drums, envelopes
+  hop: 256                  # ... and its hop: 11.6 ms frames
+  hpss_time_s: 0.20         # median span along time: what stays is harmonic
+  hpss_freq_hz: 350         # median span along frequency: what stays is percussive
+  band_fmin_hz: 30
+  band_fmax_hz: 10000
+  bands_per_octave: 6       # analysis bands (one FFT bin wide where the FFT cannot resolve them)
+  low_max_hz: 200           # named bands: low < 200 Hz <= mid < 2500 Hz <= high
+  high_min_hz: 2500
+  flux_gamma: 20.0          # log compression of band amplitude before the onset-strength difference
+  flux_floor: 0.002         # the quietest full-scale reference the compression will normalise to
+  flux_spread: 1            # a band is compared with itself and this many neighbours a frame earlier
+  onset_latency_s: -0.005   # how far a flux peak leads (-) or trails (+) the attack that caused it
+  low_band_lag_s: 0.005     # ... and how much later than that a low-band peak comes
+  attack_lead_s: 0.02       # per-beat onset density counts an attack from this long before its line
+  tonal_n_fft: 2048         # tonal spectrogram: chroma, pitch, sustains
+  tonal_hop: 512
+  tonal_fmax_hz: 4300
+  tonal_hpss_time_s: 0.30
+  tonal_hpss_freq_hz: 200
+  midi_lo: 28               # pitch range of the salience map (E1 .. E7)
+  midi_hi: 100
+  peak_floor: 0.001         # a spectral peak under -60 dB full scale is not a pitch
+  peak_rel: 0.03            # ... nor one under 3 % of the frame's strongest peak
+
+default:
+  grid:
+    state: on
+
+  onsets:
+    state: on
+    delta: 0.035            # a peak must stand this far above the local mean (flux units)
+    avg_pre_s: 0.10         # the local mean runs from this long before the frame ...
+    avg_post_s: 0.07        # ... to this long after it
+    max_span_s: 0.03        # a peak is the largest value within this long either side
+    min_gap_s: 0.05         # two onsets of one band are at least this far apart
+    snap_tolerance_s: 0.030     # an onset this close to a 16th or triplet line is on the grid
+    snap_tolerance_16ths: 0.35  # ... but never further than this share of a 16th (fast songs)
+    triplet_bias: 0.6       # a triplet line wins only when it is this much closer than the 16th line
+    offgrid_confidence: 0.25    # confidence ceiling of an onset that is on no line
+    strength_pct: 98.0      # strength 1.0 is this percentile of the band's peak heights
+
+  drums:
+    state: on
+    delta: 0.035            # peak picking on the percussive signal, as for onsets
+    avg_pre_s: 0.10
+    avg_post_s: 0.07
+    max_span_s: 0.03
+    min_gap_s: 0.05
+    merge_s: 0.03           # band peaks this close together are one attack
+    power_floor: 1.0e-7     # an attack adding less power than this in a band did not hit that band
+    ref_pct: 90.0           # "the song's strong hits in a band": this percentile of the attacks there
+    kick_min: 0.25          # low-band rise, as a share of the song's strong low hits
+    snare_min: 0.25         # mid-band rise, likewise
+    snare_flatness: 0.20    # spectral flatness of the mid-band rise: noise is near 0.6, a tone near 0
+    snare_high_share: 0.02  # a snare reaches the highs: at least this share of its mid+high power
+    snare_over_kick: 0.8    # on top of a kick, a mid burst this strong (relative to the kick) is a snare too
+    hat_min: 0.15           # high-band rise, as a share of the song's strong high hits
+    crash_min: 0.5
+    crash_tail_ratio: 0.12  # share of the high-band peak still sounding through the whole tail window
+    tail_start_s: 0.08
+    tail_end_s: 0.30
+    unknown_min: 0.3        # an attack fitting no rule is listed as unknown from this size up
+    unheard_factor: 0.8     # confidence factor when the mix-level onsets heard nothing on the tick
+    debug: false            # true adds the measured band features to every item (for tuning)
+    snap_tolerance_s: 0.030
+    snap_tolerance_16ths: 0.35
+    triplet_bias: 0.6
+    offgrid_confidence: 0.25
+
+  energy:
+    state: on
+    loudness_weight: 0.6
+    density_weight: 0.4
+    smooth_beats: 4.0       # about a bar
+    audible_db: 30.0        # a build has no beat quieter than this far under the song's loud level
+    floor_db: -80.0
+
+  sections:
+    state: on
+    chroma_weight: 0.6      # similarity between two bars = chroma likeness and timbre likeness
+    timbre_weight: 0.4
+    timbre_std_floor: 0.25  # a band that hardly varies (log10 units) does not get full weight
+    kernel_bars: 4          # novelty compares this many bars before a line with as many after
+    lattice_bars: 4         # boundaries sit on lines this many bars apart
+    lattice_phase_bars: -1  # which bar the lattice starts on; -1 picks it from the novelty curve
+    phase_margin: 1.5       # a late-starting lattice must beat the one from tick 0 by this factor
+    phase_min_lines: 3      # ... and carry at least this many boundaries
+    neighbour_weight: 0.7   # a lattice line gets this share of the novelty one bar either side
+    threshold: 0.12         # least novelty of a boundary ...
+    rel_threshold: 0.35     # ... and as a share of the song's strongest (95th percentile) novelty
+    strong_factor: 2.0      # at this many times the threshold a line needs not be a local peak
+    min_bars: 4
+    max_bars: 16            # longer sections are split on their best inner line
+    label_similarity: 0.55  # two sections share a label when their bars are this alike on average
+
+  silence:
+    state: on
+    loud_pct: 95.0          # the song's loud level: this percentile of frame loudness
+    drop_db: 30.0           # silence is this far under the loud level ...
+    min_floor_db: -70.0     # ... but never lower than this
+    bridge_s: 0.02          # blips shorter than this do not break a silence
+    min_beats: 1.0
+    perc_ref_pct: 75.0      # "the percussion is playing": this percentile of per-beat percussive flux
+    perc_floor: 0.002       # under this the song has no percussion to drop out
+    dropout_ratio: 0.25     # percussion under this share of its playing level has dropped out
+    harmony_ratio: 0.25     # ... while harmonic power stays over this share of its median
+    dropout_min_beats: 2.0
+    lookback_beats: 4       # the percussion must have been playing in the beats before
+    before_ratio: 0.5
+
+  sustain:
+    state: on
+    min_beats: 2.0          # the shortest held tone
+    rel_frame: 0.15         # a held partial is at least this share of the frame's strongest ...
+    rel_song: 0.12          # ... and this share of the song's strong partials
+    max_gap_s: 0.06         # dips shorter than this do not end a tone
+    reattack_ratio: 3.0     # the level jumping back up by this factor within reattack_frames is a new
+    reattack_frames: 3      #   note (set high: a pad ducked by the kick is still one held tone)
+    release_ratio: 0.3      # a head or tail under this share of the tone's median level is trimmed
+    edge_reach_s: 0.12      # the ends are placed on the unsplit signal, at most this far out
+    partial_overlap: 0.7    # a run this much inside a lower run an overtone-interval below is its overtone
+    fundamental_ratio: 0.25 # ... when the lower run is at least this strong relative to it
+    chord_overlap: 0.7      # tones overlapping this much are held together
+    pad_min_voices: 3       # this many different tones held together are one pad
+    pad_min_beats: 8.0      # a single tone held this long is a pad
+    bass_max_midi: 50       # under ~150 Hz is the bass
+    lead_share: 0.7         # "the loudest thing in its range": at least this share of it ...
+    lead_dominance: 0.5     # ... for this share of the tone's frames
+
+  pitch:
+    state: on
+    melody_lo_midi: 52      # E3
+    melody_hi_midi: 93      # A6
+    bass_notes: true        # also track a line in the bass range
+    bass_lo_midi: 28
+    bass_hi_midi: 51
+    fundamental_share: 0.15 # the fundamental must be this share of the frame's strongest partial
+    overtone_ratio: 1.5     # a candidate this much weaker than the row an octave or twelfth below is its overtone
+    edge_ratio: 0.3         # note ends are placed where the unsplit signal passes this share of the note's level
+    edge_reach_s: 0.10
+    voicing_rel: 0.25       # a voiced frame: the candidate is this share of the song's strong partials
+    min_margin: 0.15        # ... and stands this far above the best unrelated candidate
+    median_frames: 3        # smoothing of the frame-wise pitch (23 ms frames)
+    min_note_s: 0.07
+    max_gap_s: 0.03
+    reattack_ratio: 2.0
+
+  phrases:
+    state: on
+    smooth_beats: 1.0       # the background and the split points use the envelope smoothed over this long
+    background_beats: 8.0   # the background is a low percentile over this long either side
+    background_pct: 20.0
+    rise_ratio: 1.5         # active: this far above the background ...
+    floor_rel: 0.15         # ... and over this share of the song's loud (90th percentile) level
+    always_rel: 0.6         # over this share of the loud level it is active whatever the background
+    min_harmonic_share: 0.2 # (mix only) least share of the mid band's power in the run that is harmonic
+    max_gap_beats: 1.0      # gaps up to this long do not end a phrase
+    min_beats: 2.0
+    max_beats: 16.0         # longer runs are split on their deepest dip
+    off_bar_penalty: 1.15   # a split off the bar line must be this much deeper
+    split_confidence: 0.4   # confidence ceiling of a phrase made by splitting
+    answer_gap_beats: 2.0   # a response starts within this long of the call's end
+    answer_len_ratio: 1.5
+    answer_max_beats: 16.0
+    answer_max_similarity: 0.8  # chroma likeness under this counts as different content
+
+  fills:
+    state: on
+    band: mid               # the strokes of a fill: snare and toms
+    delta: 0.03             # fine peak picking, enough to resolve 32nds
+    avg_pre_s: 0.08
+    avg_post_s: 0.05
+    max_span_s: 0.015
+    min_gap_s: 0.03
+    tolerance_s: 0.030      # a stroke this close to a line is on it ...
+    tolerance_steps: 0.3    # ... but never further than this share of the grid step
+    min_beats: 1.0
+    max_beats: 16.0
+    min_coverage: 0.85      # share of the run's lines that carry a stroke
+    after_beats: 2.0        # the strokes must thin out after the line: over this long ...
+    after_max_coverage: 0.75    # ... fewer than this share of the lines carry one
+    reference_beats: 8.0    # what came before: the share of the same lines carrying a stroke over this long
+    reference_floor: 0.25   # ... never taken as less than this
+    rise_ratio: 1.5         # the run's share of lines with a stroke, over the share before it
+    pickup_max_beats: 4.0   # a run with nothing before it (the song's first bars) is a fill only up to this long
+    bar_line_factor: 0.9    # confidence factor when the target is a bar line but not a section start
+
+  builds:
+    state: on
+    lengths_bars: [4, 8, 16]
+    smooth_beats: 3
+    min_corr: 0.6           # a curve ramps when it correlates with time at least this much
+    late_share: 0.8         # the last quarter of a ramp holds at least this share of its total rise
+    min_ramping: 2          # how many of loudness, onset rate and brightness must ramp
+    min_rise_db: 3.0        # a real rise: this much loudness ...
+    min_rise_rate: 0.3      # ... or this share of the song's busy (90th percentile) onset rate
+    min_rise_octaves: 0.3   # ... or this much brightness
+    after_beats: 8          # the resolution is judged over this long after the build
+    max_gap_beats: 4        # a silence up to this long between build and drop is skipped
+    drop_db: 2.0            # a drop: the level after is this far over the build's mean level ...
+    drop_low_db: 6.0        # ... or the low band is
+    dropout_db: 8.0         # a dropout: the level falls this far under the build's last bar
+    unresolved_min_corr: 0.85   # a build nothing resolves is only kept when its ramps are this steady
+    unresolved_confidence: 0.5
+    audible_db: 30.0        # a build has no beat quieter than this far under the song's loud level
+    floor_db: -80.0
+
+  accents:
+    state: on
+    bands: [full, mid, low] # the onsets an accent can be
+    window_beats: 8.0       # "the onsets around it": this far either side
+    min_neighbours: 4
+    reference_pct: 90.0     # "the loud onsets around it": this percentile of the onsets in the window
+    hit_ratio: 1.3          # a hit adds this many times as much as they do ...
+    min_strength: 0.5       # ... is at least this strong on the song's scale
+    min_onset_confidence: 0.4
+    min_gap_beats: 4.0      # ... and is the biggest onset this far either side
+    phrase_min_confidence: 0.42 # phrase edges are only marked for phrases at least this sure (not split ones)
+    phrase_min_strength: 0.4    # a phrase edge is an onset at least this strong ...
+    phrase_ratio: 1.0       # ... and at least this many times the local median
+    # Every accent needs a drum-like attack under it: the percussive part of the signal rises there
+    # at least this share as much as at the loud percussive onsets around it (0 keeps every accent).
+    # 0.5 sits between a chord, stab or bass note with no hit under it (0.17 to 0.44 on synthetic
+    # sounds) and a chord change on a kick (0.53 to 0.87); a plain groove hit measures about 1.0.
+    transient_min: 0.5
+    transient_pct: 90.0     # "the loud percussive onsets around it": this percentile, within window_beats
+
+  motifs:
+    state: on
+    min_strength: 0.15      # an onset counts in a bar's pattern from this strength ...
+    min_confidence: 0.3     # ... and this confidence
+    max_mismatch: 1         # bars differing in at most this many of 16 slots are one pattern
+    min_onsets: 3
+    pulse_slack: 1          # a pattern within this many slots of "the same cell on every beat" is a pulse
+    min_occurrences: 3
+    covered_share: 0.8      # a one-bar figure this much inside two-bar figures is not listed again
+    same_overlap: 0.7       # figures of two bands sharing this share of occurrences are one motif
+    max_motifs: 8
+
+  feel:
+    state: on
+    min_onsets: 8           # fewer onsets than this in a section say nothing about its feel
+    full_evidence_onsets: 48.0
+    line_halfwidth_ticks: 3.0   # an onset counts for a line within this many ticks (of 48 a beat)
+    triplet_ratio: 1.5      # triplet when the triplet-only lines outweigh the straight-only lines this much
+    triplet_min_share: 0.1  # ... and hold at least this share of all onset weight
+    swing_min_share: 0.08   # least share of onset weight on the off-beat eighths to measure swing there
+    swing_floor: 0.2        # a measured swing under this is timing scatter and is reported as 0
+    on_beat_ticks: 4.0      # within this many ticks of a beat line is "on the beat"
+    syncopation_bands: [low, mid]
+
+genres:
+  # Per-genre overrides, merged over `default` when a run's config names the genre.
+  edm:
+    sections: {max_bars: 16, label_similarity: 0.5}
+    builds: {min_rise_octaves: 0.25}
+  rock:
+    drums: {snare_flatness: 0.15}
+    builds: {lengths_bars: [4, 8]}
+  swing:
+    onsets: {triplet_bias: 0.8}
+    drums: {triplet_bias: 0.8}
+  ambient:
+    onsets: {delta: 0.025}
+    sustain: {min_beats: 4.0}
+    sections: {max_bars: 32}

@@ -38,6 +38,10 @@ jobs:
       - name: Tests
         working-directory: tools
         run: python -m pytest beatforge/tests -q -p no:cacheprovider
+      - name: Polisher tests
+        # A run of its own: both suites have a conftest.py that tests import by name.
+        working-directory: tools
+        run: python -m pytest polisher/tests -q -p no:cacheprovider
 
   desktop:
     name: Desktop app
