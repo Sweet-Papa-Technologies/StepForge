@@ -373,9 +373,13 @@ changing one on either side breaks the app silently, so they are worth knowing.
   (`-vn -map 0:a:0 -c:a libvorbis -q:a 6`, `-vn` so embedded album art doesn't become
   a theora stream soundfile can't decode) and writes `<base>.ogg` to *both* roots.
 - Unregistered ids work fine (base == id). Registration only affects the
-  **title/artist** baked into exports — the Library's metadata editor writes
-  `TRACK_META['<id>'] = ('Title', 'Artist')` into `config.py`, the same convention as
-  the existing Founders-Mix block.
+  **title/artist** in the charts. Import asks for both (prefilled from the file's tags,
+  else its name) and saves them in `build/song_meta.json`, which an app update keeps;
+  the engine reads that file first (`config.track_meta`), then `TRACK_META`. Saving a
+  new name in the Library also rewrites `#TITLE`/`#ARTIST` in the charts already made
+  and in the copy installed in the game, without generating anything again.
+  ITGmania shows its cached names (`FastLoad`, on by default) until the player runs
+  Reload Songs/Courses; a restart is not enough.
 
 **Difficulties** (argparse rejects anything else)
 | Target | Command | Difficulties |

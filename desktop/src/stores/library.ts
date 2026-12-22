@@ -53,8 +53,8 @@ export const useLibrary = defineStore("library", {
     select(base: string) {
       this.selectedBase = base;
     },
-    async importFrom(path: string) {
-      const t = await api.importTrack(path);
+    async importFrom(path: string, title?: string, artist?: string) {
+      const t = await api.importTrack(path, title, artist);
       await this.refresh();
       this.selectedBase = t.base;
       return t;

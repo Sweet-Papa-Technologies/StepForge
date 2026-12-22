@@ -177,7 +177,7 @@ pub fn set_simfile_tag(path: &Path, tag: &str, value: &str) -> Result<(), String
     let needle = format!("#{tag}:");
     let out = if let Some(i) = src.find(&needle) {
         let rest = &src[i + needle.len()..];
-        let end = rest.find(';').ok_or("malformed simfile tag")?;
+        let end = value_end(rest).ok_or("malformed simfile tag")?;
         format!("{}{}{}{}", &src[..i], needle, value, &rest[end..])
     } else {
         // Insert after the title line, or at the top if there isn't one.
@@ -186,6 +186,58 @@ pub fn set_simfile_tag(path: &Path, tag: &str, value: &str) -> Result<(), String
         format!("{}\n#{tag}:{value};{}", &src[..at], &src[at..])
     };
     std::fs::write(path, out).map_err(|e| e.to_string())
+}
+
+/// Where a tag's value stops: the first `;` that is not escaped.
+fn value_end(rest: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (i, c) in rest.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            ';' => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Free text as a simfile value: `:`, `;` and `\` end or alter one, and `//`
+/// starts a comment.
+pub fn escape_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, ':' | ';' | '\\') || (c == '/' && s.contains("//")) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Write a song's title and artist into the simfiles of its emitted folder.
+///
+/// The Polisher keeps copies of them in `polisher/`, and tells a chart edited by
+/// hand from its own by comparing the two, so all of them change together.
+/// Returns how many files in `dir` itself were changed.
+pub fn set_song_names(dir: &Path, title: &str, artist: &str) -> Result<usize, String> {
+    let mut n = 0;
+    for sub in ["", "polisher", "polisher/base"] {
+        for f in simfiles_in(&dir.join(sub)) {
+            set_simfile_tag(&f, "TITLE", &escape_value(title))?;
+            set_simfile_tag(&f, "ARTIST", &escape_value(artist))?;
+            n += usize::from(sub.is_empty());
+        }
+    }
+    Ok(n)
+}
+
+/// Was this folder's chart made by StepForge? (Its simfiles say so.) Asked
+/// before touching a folder inside a game.
+pub fn is_stepforge_song(dir: &Path) -> bool {
+    let files = simfiles_in(dir);
+    !files.is_empty()
+        && files.iter().all(|f| std::fs::read_to_string(f).is_ok_and(|s| s.contains("StepForge")))
 }
 
 /// Every simfile in a song folder.
@@ -224,6 +276,28 @@ mod tests {
         assert!(s.contains("#BANNER:new.png;"));
         assert!(!s.contains("old.png"));
         assert!(s.contains("#BPMS:0=120;"), "other tags must survive");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn names_reach_every_simfile_and_nothing_else_changes() {
+        let d = tmp("names");
+        std::fs::create_dir_all(d.join("polisher/base")).unwrap();
+        let body = "#TITLE:my_song;\n#ARTIST:beatforge;\n#CREDIT:StepForge;\n#BPMS:0=120;\n#NOTES:\n0000\n;\n";
+        let files = ["my_song.ssc", "my_song.sm", "polisher/my_song.ssc", "polisher/base/my_song.ssc"];
+        for f in files {
+            std::fs::write(d.join(f), body).unwrap();
+        }
+        assert!(is_stepforge_song(&d));
+        assert_eq!(set_song_names(&d, "Re: Stop; Go", "AC//DC \\ 봄").unwrap(), 2);
+        // Again, over a value that now holds escaped separators.
+        assert_eq!(set_song_names(&d, "A;B", "C").unwrap(), 2);
+        for f in files {
+            let want = body.replace("my_song;", "A\\;B;").replace("beatforge", "C");
+            assert_eq!(std::fs::read_to_string(d.join(f)).unwrap(), want, "{f}");
+        }
+        assert_eq!(escape_value("Re: AC//DC \\ 1/2"), "Re\\: AC\\/\\/DC \\\\ 1\\/2");
+        assert_eq!(escape_value("Plain 1/2"), "Plain 1/2");
         let _ = std::fs::remove_dir_all(&d);
     }
 
