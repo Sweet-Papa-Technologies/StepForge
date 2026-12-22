@@ -1,14 +1,17 @@
 # Media
 
-Gameplay: StepForge charts of songs by Sweet Papa & the Tones, played on
-autoplay in ITGmania (Simply Love theme), recorded with OBS. The charts are
-exactly what the app writes; nothing was edited by hand.
+Gameplay: StepForge Flow v1.9 charts of songs by Sweet Papa & the Tones, played
+on autoplay in ITGmania and recorded with OBS. The charts are exactly what the
+app writes; nothing was edited by hand.
 
 | Clip | Difficulty |
 |---|---|
-| [Lucky Lucky](gameplay-lucky-lucky-hard.mp4) | Hard (meter 8) |
-| [Do It For Me Now](gameplay-do-it-for-me-now-hard.mp4) | Hard (meter 8) |
-| [Smile and Dance](gameplay-smile-and-dance-challenge.mp4) | Challenge (meter 11) |
+| [Set Fire to the Sound](gameplay-set-fire-to-the-sound-challenge.mp4) | Challenge (meter 11) |
+| [Don't Skip a Beat](gameplay-dont-skip-a-beat-hard.mp4) | Hard (meter 8) |
+| [Ice Cream Dream](gameplay-ice-cream-dream-hard.mp4) | Hard (meter 8) |
+| [Classic and v1.9, side by side](classic-vs-v1.9.mp4) | Challenge (meter 11) |
+
+The [trailer](https://youtu.be/LqZ4brk_8QE) is on YouTube.
 
 Screenshots: [library](screenshot-library.png), [generate](screenshot-generate.png),
 [results](screenshot-results.png). Banner: [banner.png](banner.png).
