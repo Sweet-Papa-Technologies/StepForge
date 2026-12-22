@@ -233,7 +233,10 @@ jobs:
       - name: Signing tool
         if: steps.az.outcome == 'success'
         shell: bash
-        run: dotnet tool install --global sign --prerelease
+        # Pinned: every signed release so far used this version. The next
+        # pre-release, 0.9.1-beta.26608.1, was picked up by v0.1.0-beta.12's
+        # first build, and signing failed there.
+        run: dotnet tool install --global sign --version 0.9.1-beta.26552.4
 
       - name: Build (and sign)
         working-directory: desktop
