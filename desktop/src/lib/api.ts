@@ -16,11 +16,15 @@ import type {
   SongCost,
   Target,
   Track,
+  SongSuggestion,
 } from "./types";
 
 export const api = {
   listTracks: () => invoke<Track[]>("list_tracks"),
-  importTrack: (source: string, title?: string) => invoke<Track>("import_track", { source, title }),
+  /** What files about to be imported would be called: their tags, else their file names. */
+  suggestSongNames: (paths: string[]) => invoke<SongSuggestion[]>("suggest_song_names", { paths }),
+  importTrack: (source: string, title?: string, artist?: string) =>
+    invoke<Track>("import_track", { source, title, artist }),
   convertTrack: (path: string) => invoke<Track>("convert_track", { path }),
 
   getAnalysis: (base: string) => invoke<Analysis | null>("get_analysis", { base }),
@@ -131,8 +135,9 @@ export const api = {
   /** The local neural engine: weights installed?, where, presets and sliders.
    *  Free and offline. Uses the SAVED settings (the model folder). */
   neuralStatus: () => invoke<Partial<NeuralStatus>>("neural_status"),
-  registerTrackMeta: (trackId: string, title: string, artist: string) =>
-    invoke<void>("register_track_meta", { trackId, title, artist }),
+  /** Save a song's title and artist, and write them into the charts it already has. */
+  setSongMeta: (trackId: string, title: string, artist: string) =>
+    invoke<{ charts: number; inGame: boolean }>("set_song_meta", { trackId, title, artist }),
   exportSongFolder: (base: string, target: Target, destDir: string) =>
     invoke<string>("export_song_folder", { base, target, destDir }),
 };

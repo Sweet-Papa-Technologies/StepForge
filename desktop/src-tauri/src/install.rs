@@ -163,6 +163,12 @@ pub fn provision_workspace(engine_src: &Path, dest: &Path) -> Result<(), String>
     }
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
 
+    // Song names beta 12 and earlier kept inside the code about to be replaced.
+    // If they cannot be moved, keep the file they are in.
+    if crate::songmeta::adopt_legacy(dest).is_err() {
+        let _ = std::fs::copy(dest.join("tools/beatforge/config.py"), dest.join("build/config.py.before-update"));
+    }
+
     // Refresh the engine code (remove first so deleted modules don't linger).
     let tools_dest = dest.join("tools");
     if tools_dest.exists() {
@@ -690,6 +696,12 @@ mod tests {
         provision_workspace(&engine, &ws).unwrap();
         assert!(!engine_refresh_needed(&engine, &ws), "same stamp after provisioning");
         std::fs::write(ws.join("assets/tracks/mine.ogg"), "user data").unwrap();
+        // A song named in beta 12, which wrote names into the engine's code.
+        std::fs::write(
+            ws.join("tools/beatforge/config.py"),
+            "# --- Registered from StepForge Desktop ---\nTRACK_META['mine'] = ('My Song', 'Me')\n",
+        )
+        .unwrap();
 
         std::fs::write(engine.join(ENGINE_VERSION), "0.2.0 def").unwrap();
         std::fs::write(engine.join("tools/beatforge/__main__.py"), "# engine v2").unwrap();
@@ -698,6 +710,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(ws.join("tools/beatforge/__main__.py")).unwrap(), "# engine v2");
         assert_eq!(std::fs::read_to_string(ws.join(ENGINE_VERSION)).unwrap(), "0.2.0 def");
         assert!(ws.join("assets/tracks/mine.ogg").is_file(), "user data kept");
+        assert_eq!(crate::songmeta::load(&ws).unwrap()["mine"].title, "My Song", "song names kept");
     }
 
 }

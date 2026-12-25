@@ -911,6 +911,27 @@ TRACK_META = {
     "hope": ("Worth the Hope", "Sweet Papa Technologies"),
 }
 
+# Titles and artists the user gave, saved by the desktop app. Kept with the
+# user's data (build/), because an update replaces this file.
+SONG_META_PATH = REPO_ROOT / "build" / "song_meta.json"
+
+
+def track_meta(track_id: str) -> tuple:
+    """(title, artist) for a song's simfile: what the user saved, else what is
+    registered here, else its file name made readable and no artist."""
+    try:
+        saved = json.loads(SONG_META_PATH.read_text(encoding="utf-8")).get(track_id) or {}
+        title, artist = str(saved.get("title") or ""), str(saved.get("artist") or "")
+    except (OSError, ValueError, AttributeError):
+        title = artist = ""
+    if title:
+        return title, artist
+    if track_id in TRACK_META:
+        return TRACK_META[track_id]
+    base = TRACK_CATALOGUE.get(track_id, track_id)
+    words = base.replace("_", " ").split()
+    return " ".join(w[:1].upper() + w[1:] for w in words) or base, ""
+
 
 @dataclass
 class RunOptions:

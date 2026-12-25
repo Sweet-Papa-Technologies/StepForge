@@ -15,6 +15,7 @@ import { useBatch } from "../stores/batch";
 import type { Analysis, ChartEngine, PackInfo, SongAssets, Track } from "../lib/types";
 import PackCombobox from "../components/PackCombobox.vue";
 import DropZone from "../components/DropZone.vue";
+import ImportSongs from "../components/ImportSongs.vue";
 import TrackCard from "../components/TrackCard.vue";
 import Spinner from "../components/Spinner.vue";
 import AnalysisCanvas from "../components/AnalysisCanvas.vue";
@@ -114,10 +115,23 @@ const query = ref("");
 const converting = ref<string | null>(null);
 const notice = ref<string | null>(null);
 
-// Metadata editor — writes TRACK_META so exported simfiles carry a real title.
+// What the song is called, in the charts and so in the game.
 const editTitle = ref("");
 const editArtist = ref("");
 const savingMeta = ref(false);
+const metaChanged = computed(() => {
+  const t = lib.selected;
+  return !!t && (editTitle.value.trim() !== t.title || editArtist.value.trim() !== t.artist);
+});
+// Also when the song's name changes under us (it was imported again).
+watch(
+  () => [lib.selected?.base, lib.selected?.title, lib.selected?.artist],
+  () => {
+    editTitle.value = lib.selected?.title ?? "";
+    editArtist.value = lib.selected?.artist ?? "";
+  },
+  { immediate: true },
+);
 
 // Real waveform + analysis overlay for the selected track (not a placeholder).
 // shallowRef so Vue doesn't deep-proxy the large analysis payload.
@@ -129,8 +143,6 @@ watch(
   () => lib.selectedBase,
   (base) => {
     const t = lib.selected;
-    editTitle.value = t?.title ?? "";
-    editArtist.value = t?.artist ?? "";
     selectedAudio.value = null;
     selectedAnalysis.value = null;
     // Debounced: clicking through the grid shouldn't queue an audio decode per card.
@@ -160,26 +172,8 @@ const filtered = computed(() => {
   );
 });
 
-async function importSongs() {
-  const selected = await open({
-    multiple: true,
-    filters: [{ name: "Audio", extensions: ["ogg", "wav", "mp3", "flac", "m4a", "aac"] }],
-  });
-  if (!selected) return;
-  const paths = Array.isArray(selected) ? selected : [selected];
-  lib.error = null;
-  for (const p of paths) {
-    converting.value = p as string;
-    try {
-      await lib.importFrom(p as string);
-    } catch (e) {
-      lib.error = String(e);
-      break;
-    } finally {
-      converting.value = null;
-    }
-  }
-}
+const importer = ref<InstanceType<typeof ImportSongs> | null>(null);
+const importSongs = () => void importer.value?.pick();
 
 async function convert(t: Track) {
   converting.value = t.base;
@@ -475,8 +469,13 @@ async function saveMeta() {
   if (!t) return;
   savingMeta.value = true;
   try {
-    await api.registerTrackMeta(t.id, editTitle.value, editArtist.value);
-    notice.value = `Registered "${editTitle.value}" — exports will carry this title.`;
+    const { charts, inGame } = await api.setSongMeta(t.id, editTitle.value, editArtist.value);
+    const name = `Saved “${editTitle.value.trim()}”.`;
+    notice.value = inGame
+      ? `${name} The copy in your game is updated too. To see it, choose Reload Songs/Courses in the game’s options.`
+      : charts
+        ? `${name} Its charts are updated; install the song to put them in your game.`
+        : `${name} Its charts will carry this name.`;
     await lib.refresh();
   } catch (e) {
     lib.error = String(e);
@@ -577,7 +576,8 @@ async function saveMeta() {
 
     <div class="flex-1 flex overflow-hidden">
       <div class="flex-1 overflow-y-auto p-margin-desktop scrollbar-hide">
-        <DropZone class="mb-6" :disabled="!lib.canImport" @imported="(b: string) => lib.select(b)" />
+        <DropZone class="mb-6" :disabled="!lib.canImport" :busy="importer?.busy" @pick="importSongs" />
+        <ImportSongs ref="importer" @imported="(n: number) => (notice = n === 1 ? 'Imported 1 song' : `Imported ${n} songs`)" />
 
         <div v-if="notice" class="mb-4 p-3 rounded-lg border border-green-500/40 bg-green-500/10 text-green-300 text-body-md flex justify-between">
           <span>{{ notice }}</span>
@@ -672,6 +672,31 @@ async function saveMeta() {
               <AnalysisCanvas :audio-path="selectedAudio" :analysis="selectedAnalysis" />
             </div>
           </div>
+
+          <!-- What the song is called: saving also updates the charts it already has -->
+          <form @submit.prevent="saveMeta">
+            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Name &amp; artist</span>
+            <input
+              v-model="editTitle"
+              placeholder="Title"
+              aria-label="Title"
+              class="w-full bg-surface-container-lowest border border-outline-variant rounded p-2 text-[13px] text-on-surface mb-2 outline-none focus:border-secondary"
+            />
+            <input
+              v-model="editArtist"
+              placeholder="Artist"
+              aria-label="Artist"
+              class="w-full bg-surface-container-lowest border border-outline-variant rounded p-2 text-[13px] text-on-surface mb-2 outline-none focus:border-secondary"
+            />
+            <button
+              type="submit"
+              class="w-full py-2 border border-outline-variant text-on-surface font-label-mono rounded hover:bg-surface-variant transition-all disabled:opacity-40"
+              :disabled="savingMeta || !editTitle.trim() || (lib.selected.registered && !metaChanged)"
+            >
+              {{ savingMeta ? "Saving…" : "Save name" }}
+            </button>
+            <p class="text-[11px] text-on-surface-variant mt-1">What your game shows. Charts you already made are updated too.</p>
+          </form>
 
           <div>
             <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Properties</span>
@@ -804,31 +829,6 @@ async function saveMeta() {
             </div>
             <p v-if="packInfo && !packInfo.songsDirExists" class="text-[10px] text-tertiary-fixed-dim mt-1">
               Songs folder not found — set it in Settings.
-            </p>
-          </div>
-
-          <!-- Metadata editor: registers TRACK_META so exports aren't titled with the slug -->
-          <div>
-            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Metadata</span>
-            <input
-              v-model="editTitle"
-              placeholder="Title"
-              class="w-full mb-2 bg-surface-container-lowest border border-outline-variant rounded p-2 text-on-surface text-[12px] focus:border-secondary outline-none"
-            />
-            <input
-              v-model="editArtist"
-              placeholder="Artist"
-              class="w-full mb-2 bg-surface-container-lowest border border-outline-variant rounded p-2 text-on-surface text-[12px] focus:border-secondary outline-none"
-            />
-            <button
-              class="w-full py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[12px] font-label-mono disabled:opacity-50"
-              :disabled="savingMeta || !editTitle.trim()"
-              @click="saveMeta"
-            >
-              {{ savingMeta ? "Saving…" : lib.selected.registered ? "Update registration" : "Register for export" }}
-            </button>
-            <p class="text-[10px] text-on-surface-variant mt-1">
-              Writes TRACK_META in config.py so simfiles carry a real title/artist.
             </p>
           </div>
         </div>

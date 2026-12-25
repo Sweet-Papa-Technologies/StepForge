@@ -6,6 +6,7 @@ mod headless;
 mod install;
 mod library;
 mod simfile;
+mod songmeta;
 mod update;
 
 use engine::JobRegistry;
@@ -92,7 +93,8 @@ pub fn run() {
             commands::inkling_probe,
             commands::argon_check,
             commands::neural_status,
-            commands::register_track_meta,
+            commands::suggest_song_names,
+            commands::set_song_meta,
             commands::export_song_folder,
             feedback::feedback_issue,
             update::update_from_releases,
