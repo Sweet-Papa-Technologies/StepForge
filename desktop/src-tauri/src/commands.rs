@@ -406,8 +406,120 @@ pub fn list_tracks(app: AppHandle) -> Result<Vec<Track>, String> {
     Ok(tracks)
 }
 
+/// Why a file is not being converted with ffmpeg.
+#[derive(Debug, PartialEq, Eq)]
+enum NoFfmpeg {
+    /// Not installed, which is fine: it is optional.
+    Missing,
+    /// There is one, or Settings says so, and it could not be started.
+    DoesNotStart { configured: bool, why: String },
+}
+
+impl NoFfmpeg {
+    fn new(configured: bool, e: &std::io::Error) -> Self {
+        if !configured && e.kind() == std::io::ErrorKind::NotFound {
+            return Self::Missing;
+        }
+        Self::DoesNotStart { configured, why: e.to_string() }
+    }
+
+    /// For the import log.
+    fn note(&self) -> String {
+        match self {
+            Self::Missing => "ffmpeg not found".into(),
+            Self::DoesNotStart { configured: true, why } => {
+                format!("the ffmpeg set in Settings did not start: {why}")
+            }
+            Self::DoesNotStart { why, .. } => format!("the ffmpeg on the PATH did not start: {why}"),
+        }
+    }
+
+    /// What the user can do about it.
+    fn advice(&self) -> String {
+        match self {
+            Self::Missing => "ffmpeg reads more formats, and files that are damaged. Install it, or set \
+                              its path in Settings, and import the file again."
+                .into(),
+            Self::DoesNotStart { configured: true, why } => format!(
+                "The ffmpeg set in Settings did not start ({why}). Correct its path there: it has \
+                 to be the ffmpeg program itself, not its folder."
+            ),
+            Self::DoesNotStart { why, .. } => {
+                format!("ffmpeg is installed but did not start ({why}).")
+            }
+        }
+    }
+}
+
+/// What `python -m beatforge to-ogg` said, from its last line of JSON.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EngineSaid {
+    /// For the user, when it failed.
+    error: String,
+    /// The decoder's own error; empty for a file that converted without one.
+    cause: String,
+    /// What the file is, with no names in it.
+    source: String,
+}
+
+impl EngineSaid {
+    fn parse(res: &std::process::Output) -> Self {
+        let v = String::from_utf8_lossy(&res.stdout)
+            .lines()
+            .rev()
+            .find_map(|l| serde_json::from_str::<Value>(l).ok().filter(Value::is_object))
+            .unwrap_or_default();
+        let get = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let error = match get("error") {
+            e if e.is_empty() && !res.status.success() => {
+                format!("the built-in converter stopped: {}", diagnostics::describe_failure(res))
+            }
+            e => e,
+        };
+        Self { error, cause: get("cause"), source: get("source") }
+    }
+
+    /// The facts a bug report needs, in one line.
+    fn details(&self) -> String {
+        [&self.cause, &self.source]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    fn message(&self, src: &Path, no_ffmpeg: &NoFfmpeg) -> String {
+        let mut out = format!(
+            "Could not convert {}: {}.\n\n{}",
+            src.display(),
+            self.error.trim_end_matches('.'),
+            no_ffmpeg.advice()
+        );
+        // People paste the message and not the diagnostics (issue #30), so what
+        // is needed to find the cause is in the message.
+        let details = self.details();
+        if !details.is_empty() {
+            out.push_str(&format!("\n\nDetails, if you report this: {details}"));
+        }
+        out
+    }
+}
+
+/// `.mp3`, for the import log: the one part of the name that says something.
+fn file_kind(src: &Path) -> String {
+    src.extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_else(|| "a file without an extension".into())
+}
+
 /// `python -m beatforge to-ogg`: the engine's libsndfile transcoder.
-fn transcode_without_ffmpeg(app: &AppHandle, src: &Path, out: &Path) -> Result<(), String> {
+fn transcode_without_ffmpeg(
+    app: &AppHandle,
+    src: &Path,
+    out: &Path,
+    no_ffmpeg: &NoFfmpeg,
+) -> Result<(), String> {
     let args = vec![
         "to-ogg".to_string(),
         "--in".to_string(),
@@ -415,24 +527,42 @@ fn transcode_without_ffmpeg(app: &AppHandle, src: &Path, out: &Path) -> Result<(
         "--out".to_string(),
         out.to_string_lossy().into_owned(),
     ];
-    let res = engine::engine_command(app, &args)?
-        .output()
-        .map_err(|e| format!("could not run the engine to convert {}: {e}", src.display()))?;
-    if res.status.success() {
+    let kind = file_kind(src);
+    let nameless = |s: &str| diagnostics::without_file(&diagnostics::without_file(s, src), out);
+    let res = engine::engine_command(app, &args)?.output().map_err(|e| {
+        diagnostics::record_import(
+            diagnostics::Imported::Failed,
+            &format!("{kind} with the built-in converter: Python did not start: {e}; {}", no_ffmpeg.note()),
+        );
+        format!("could not run the engine to convert {}: {e}", src.display())
+    })?;
+    let said = EngineSaid::parse(&res);
+    let ok = res.status.success();
+    if ok && said.cause.is_empty() {
+        diagnostics::record_import(
+            diagnostics::Imported::Plain,
+            &format!("{kind} with the built-in converter, {}", no_ffmpeg.note()),
+        );
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&res.stdout);
-    let detail = said
-        .lines()
-        .rev()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
-        .and_then(|v| v["error"].as_str().map(str::to_string))
-        .unwrap_or_else(|| String::from_utf8_lossy(&res.stderr).trim().to_string());
-    Err(format!(
-        "could not convert {} without ffmpeg ({detail}). WAV, MP3, FLAC and OGG work as is; \
-         for other formats install ffmpeg or set its path in Settings.",
-        src.display()
-    ))
+    // The decoder's own remarks: where it lost the audio, and why it gave up.
+    let decoder = diagnostics::stderr_tail(&res.stderr, 3);
+    let note = [
+        format!("{kind} with the built-in converter"),
+        said.error.clone(),
+        said.details(),
+        if decoder.is_empty() { decoder } else { format!("decoder: {decoder}") },
+        no_ffmpeg.note(),
+    ];
+    let note = note.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ");
+    diagnostics::record_import(
+        if ok { diagnostics::Imported::Recovered } else { diagnostics::Imported::Failed },
+        &nameless(&note),
+    );
+    if ok {
+        return Ok(());
+    }
+    Err(said.message(src, no_ffmpeg))
 }
 
 /// Transcode any audio file to `<base>.ogg` in both track roots — mirroring
@@ -458,17 +588,26 @@ fn transcode_to_ogg(
         .arg(&out)
         .output()
     {
-        Ok(res) if res.status.success() => {}
+        Ok(res) if res.status.success() => diagnostics::record_import(
+            diagnostics::Imported::Plain,
+            &format!("{} with ffmpeg", file_kind(src)),
+        ),
         Ok(res) => {
+            let how = format!("{} with ffmpeg: {}", file_kind(src), diagnostics::describe_failure(&res));
+            let how = diagnostics::without_file(&diagnostics::without_file(&how, src), &out);
+            diagnostics::record_import(diagnostics::Imported::Failed, &how);
             return Err(format!(
                 "ffmpeg failed to convert {}: {}",
                 src.display(),
                 String::from_utf8_lossy(&res.stderr).trim()
-            ))
+            ));
         }
         // No ffmpeg: the engine converts what libsndfile can read (WAV, FLAC,
         // OGG/Opus, AIFF, MP3) on its own.
-        Err(_) => transcode_without_ffmpeg(app, src, &out)?,
+        Err(e) => {
+            let why = NoFfmpeg::new(engine::ffmpeg_configured(app), &e);
+            transcode_without_ffmpeg(app, src, &out, &why)?
+        }
     }
     std::fs::copy(&out, src_dir.join(format!("{base}.ogg"))).map_err(|e| e.to_string())?;
     Ok(out)
@@ -2341,6 +2480,70 @@ mod tests {
         assert_eq!(safe_base("Some  Will -- Say!"), "some_will_say");
         assert_eq!(safe_base("---"), "song");
         assert_eq!(safe_base("Track 01"), "track_01");
+    }
+
+    #[cfg(unix)]
+    fn output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    /// Issue #30 came with the message and nothing else, and the message said
+    /// that MP3s work without ffmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_conversion_says_what_is_wrong_and_what_to_do() {
+        let said = EngineSaid::parse(&output(
+            1,
+            "a warning\n{\"ok\": false, \"error\": \"no MP3 audio was found in it\", \
+             \"cause\": \"Unspecified internal error.\", \"source\": \"no MP3 audio found, 4096 bytes\"}\n",
+            "",
+        ));
+        let src = Path::new("/music/song.mp3");
+        let text = said.message(src, &NoFfmpeg::Missing);
+        assert!(text.starts_with("Could not convert /music/song.mp3: no MP3 audio was found in it.\n\n"), "{text}");
+        assert!(text.contains("Install it, or set its path in Settings"), "{text}");
+        assert!(text.ends_with(
+            "Details, if you report this: Unspecified internal error.; no MP3 audio found, 4096 bytes"
+        ), "{text}");
+        assert!(!text.contains("work as is"));
+
+        // A path in Settings that does not start is the thing to correct.
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Access is denied.");
+        let text = said.message(src, &NoFfmpeg::new(true, &denied));
+        assert!(text.contains("The ffmpeg set in Settings did not start (Access is denied.)"), "{text}");
+        assert!(!text.contains("Install it"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_converter_that_crashed_or_converted_is_understood() {
+        let crashed = EngineSaid::parse(&output(3, "", "Traceback\nImportError: numpy\n"));
+        assert_eq!(
+            crashed.error,
+            "the built-in converter stopped: it exited with code 3: Traceback | ImportError: numpy"
+        );
+        assert_eq!(crashed.details(), "");
+        let fine = EngineSaid::parse(&output(0, "{\"ok\": true, \"method\": \"direct\"}\n", "Note: x"));
+        assert_eq!(fine, EngineSaid::default());
+        let recovered = EngineSaid::parse(&output(
+            0, "{\"ok\": true, \"method\": \"frames\", \"cause\": \"c\", \"source\": \"s\"}\n", ""));
+        assert_eq!((recovered.error.as_str(), recovered.details().as_str()), ("", "c; s"));
+    }
+
+    #[test]
+    fn only_a_missing_ffmpeg_nobody_asked_for_is_normal() {
+        use std::io::{Error, ErrorKind};
+        let missing = Error::new(ErrorKind::NotFound, "not found");
+        assert_eq!(NoFfmpeg::new(false, &missing), NoFfmpeg::Missing);
+        assert!(NoFfmpeg::new(true, &missing).note().contains("set in Settings did not start"));
+        let denied = Error::new(ErrorKind::PermissionDenied, "denied");
+        assert!(NoFfmpeg::new(false, &denied).note().contains("on the PATH did not start: denied"));
+        assert_eq!(file_kind(Path::new("/x/A Song.MP3")), ".mp3");
     }
 
     #[test]

@@ -395,6 +395,12 @@ pub fn ffmpeg_bin(app: &AppHandle) -> String {
     }
 }
 
+/// True when Settings names an ffmpeg, so one that does not run is a mistake to
+/// report and not just an optional program that is not there.
+pub fn ffmpeg_configured(app: &AppHandle) -> bool {
+    !load_settings(app).ffmpeg_path.trim().is_empty()
+}
+
 /// The resolved repo root, honouring the saved setting first.
 pub fn repo_root(app: &AppHandle) -> Result<PathBuf, String> {
     // After an update the app replaces the workspace's engine code at startup.

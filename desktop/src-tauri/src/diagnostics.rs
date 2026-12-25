@@ -11,7 +11,8 @@
 //!    user or their music. No audio, no song names, no folder names from their
 //!    machine (`redact`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
 use std::process::{ExitStatus, Output};
 use std::sync::Mutex;
 
@@ -219,6 +220,134 @@ pub fn record_error(msg: impl Into<String>) {
 
 pub fn last_error() -> Option<String> {
     LAST_ERROR.lock().ok().and_then(|g| g.clone())
+}
+
+// --------------------------------------------------------------------------- //
+// What happened to imported files, for the diagnostics report
+// --------------------------------------------------------------------------- //
+
+/// How an import went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Imported {
+    Plain,
+    /// Converted, but only after something was wrong with the file.
+    Recovered,
+    Failed,
+}
+
+/// Counts of every import since the app started, and the last few in words.
+/// An ordinary import is only counted: a folder of them must not push out the
+/// one that says what went wrong.
+#[derive(Default)]
+struct ImportLog {
+    plain: usize,
+    recovered: usize,
+    failed: usize,
+    /// How the last ordinary import was converted ("with ffmpeg", ...).
+    last_plain: String,
+    notes: VecDeque<String>,
+}
+
+const IMPORT_NOTES: usize = 5;
+const IMPORT_NOTE_CHARS: usize = 700;
+
+impl ImportLog {
+    fn add(&mut self, how: Imported, note: &str) {
+        match how {
+            Imported::Plain => {
+                self.plain += 1;
+                self.last_plain = note.to_string();
+                return;
+            }
+            Imported::Recovered => self.recovered += 1,
+            Imported::Failed => self.failed += 1,
+        }
+        let word = if how == Imported::Failed { "FAILED" } else { "recovered" };
+        let mut line = format!("  {word}: {}", note.replace(['\r', '\n'], " "));
+        if line.chars().count() > IMPORT_NOTE_CHARS {
+            line = line.chars().take(IMPORT_NOTE_CHARS).chain(['…']).collect();
+        }
+        if self.notes.len() == IMPORT_NOTES {
+            self.notes.pop_front();
+        }
+        self.notes.push_back(line);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        if self.plain + self.recovered + self.failed == 0 {
+            return vec!["Imports since the app started: none".into()];
+        }
+        let last = if self.last_plain.is_empty() {
+            String::new()
+        } else {
+            format!(" (last one {})", self.last_plain)
+        };
+        let mut out = vec![format!(
+            "Imports since the app started: {} ok{last}, {} recovered, {} failed",
+            self.plain, self.recovered, self.failed
+        )];
+        out.extend(self.notes.iter().cloned());
+        out
+    }
+}
+
+static IMPORTS: Mutex<Option<ImportLog>> = Mutex::new(None);
+
+/// Remember how an import went. `note` must already be without the file's name
+/// (`without_file`): a file that failed is not in the library, so `Redaction`
+/// does not know it. Kept in memory only.
+pub fn record_import(how: Imported, note: &str) {
+    if let Ok(mut g) = IMPORTS.lock() {
+        g.get_or_insert_with(ImportLog::default).add(how, note);
+    }
+    if how == Imported::Failed {
+        record_error(format!("import failed: {note}"));
+    }
+}
+
+/// The imports section of the report.
+pub fn import_lines() -> Vec<String> {
+    match IMPORTS.lock() {
+        Ok(g) => g.as_ref().map_or_else(|| ImportLog::default().lines(), ImportLog::lines),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// `text` without the path or the name of `file`, however it was quoted.
+pub fn without_file(text: &str, file: &Path) -> String {
+    let full = file.to_string_lossy();
+    let part = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let stem = part(file.file_stem());
+    let mut out = text.to_string();
+    for name in [
+        full.replace('\\', "\\\\"), // as Python and Rust print it in quotes
+        full.replace('\\', "/"),
+        full.to_string(),
+        part(file.file_name()),
+        if stem.chars().count() >= 3 { stem } else { String::new() },
+    ] {
+        if !name.is_empty() {
+            out = out.replace(&name, "<file>");
+        }
+    }
+    out
+}
+
+/// The state of ffmpeg in words, from an attempt to run `ffmpeg -version`.
+/// `configured`: a path is set in Settings, so not finding it is a problem.
+pub fn describe_ffmpeg(configured: bool, tried: &std::io::Result<Output>) -> String {
+    let place = if configured { "set in Settings" } else { "on the PATH" };
+    match tried {
+        Ok(o) if o.status.success() => {
+            // "ffmpeg version 7.1.1-full_build-www.gyan.dev Copyright (c) ..."
+            let text = String::from_utf8_lossy(&o.stdout);
+            let version = text.split_whitespace().nth(2).unwrap_or("of unknown version");
+            format!("{version} ({place})")
+        }
+        Ok(o) => format!("{place}, but it does not work: {}", describe_failure(o)),
+        Err(e) if !configured && e.kind() == std::io::ErrorKind::NotFound => "not found (optional)".into(),
+        Err(e) => format!("{place}, but it does not start: {e}"),
+    }
 }
 
 // --------------------------------------------------------------------------- //
@@ -612,6 +741,14 @@ pub fn selftest_lines(report: &Result<Value, String>) -> Vec<String> {
             format!("  model: FAILED — {}", model["error"].as_str().unwrap_or("unknown error"))
         });
     }
+    let mp3 = &r["mp3"];
+    if mp3.is_object() {
+        out.push(if mp3["ok"].as_bool().unwrap_or(false) {
+            "  MP3 import without ffmpeg: ok".to_string()
+        } else {
+            format!("  MP3 import without ffmpeg: FAILED — {}", mp3["error"].as_str().unwrap_or("unknown error"))
+        });
+    }
     let chart = &r["chart"];
     if chart.is_object() {
         out.push(if chart["ok"].as_bool().unwrap_or(false) {
@@ -638,7 +775,10 @@ pub struct Machine {
     pub bundled_runtime: bool,
     pub profile_ascii: bool,
     pub profile_spaces: bool,
-    pub ffmpeg: bool,
+    /// `describe_ffmpeg`.
+    pub ffmpeg: String,
+    /// `import_lines`.
+    pub imports: Vec<String>,
 }
 
 /// The report text. Pure: `redaction` is applied to the engine-derived parts
@@ -669,7 +809,8 @@ pub fn format_report(
         yes_no(m.profile_ascii),
         yes_no(m.profile_spaces)
     ));
-    lines.push(format!("ffmpeg: {}", if m.ffmpeg { "found" } else { "not found (optional)" }));
+    lines.push(format!("ffmpeg: {}", redaction.apply(&m.ffmpeg)));
+    lines.extend(m.imports.iter().map(|l| redaction.apply(l)));
     lines.extend(selftest_lines(selftest).iter().map(|l| redaction.apply(l)));
     if media["checked"].as_bool().unwrap_or(false) {
         let missing: Vec<&str> = media["missing"]
@@ -706,11 +847,10 @@ pub fn collect(app: &AppHandle) -> (Machine, Redaction) {
         .and_then(|r| std::fs::read_to_string(r.join("ENGINE_VERSION")).ok())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let ffmpeg = engine::command(engine::ffmpeg_bin(app))
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let ffmpeg = describe_ffmpeg(
+        engine::ffmpeg_configured(app),
+        &engine::command(engine::ffmpeg_bin(app)).arg("-version").output(),
+    );
     let machine = Machine {
         app_version: app.package_info().version.to_string(),
         packaging: packaging().to_string(),
@@ -724,6 +864,7 @@ pub fn collect(app: &AppHandle) -> (Machine, Redaction) {
         profile_ascii: home.is_ascii(),
         profile_spaces: home.contains(' '),
         ffmpeg,
+        imports: import_lines(),
     };
 
     let mut roots = Vec::new();
@@ -883,8 +1024,71 @@ mod tests {
             bundled_runtime: true,
             profile_ascii: false,
             profile_spaces: true,
-            ffmpeg: false,
+            ffmpeg: "not found (optional)".into(),
+            imports: vec!["Imports since the app started: none".into()],
         }
+    }
+
+    #[test]
+    fn ordinary_imports_do_not_push_out_the_ones_that_went_wrong() {
+        let mut log = ImportLog::default();
+        assert_eq!(log.lines(), ["Imports since the app started: none"]);
+        log.add(Imported::Failed, ".mp3 with the built-in converter: first\r\nsecond");
+        log.add(Imported::Recovered, ".mp3 padding");
+        for _ in 0..40 {
+            log.add(Imported::Plain, ".wav with ffmpeg");
+        }
+        assert_eq!(
+            log.lines(),
+            [
+                "Imports since the app started: 40 ok (last one .wav with ffmpeg), 1 recovered, 1 failed",
+                "  FAILED: .mp3 with the built-in converter: first  second",
+                "  recovered: .mp3 padding",
+            ]
+        );
+        for i in 0..IMPORT_NOTES {
+            log.add(Imported::Failed, &format!("{i} {}", "x".repeat(5000)));
+        }
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1 + IMPORT_NOTES, "the newest are kept");
+        assert!(lines[1].starts_with("  FAILED: 0 x") && lines.iter().all(|l| l.chars().count() < 720));
+    }
+
+    /// The message in issue #30, and the ways Python and ffmpeg quote a path.
+    #[test]
+    fn a_file_that_failed_to_import_is_not_named() {
+        let file = Path::new("/home/sam/Temp Edit/09_dragonforce-heart.mp3");
+        for said in [
+            "Error opening '/home/sam/Temp Edit/09_dragonforce-heart.mp3': bad data",
+            "Error opening input file /home/sam/Temp Edit/09_dragonforce-heart.mp3.",
+            "09_dragonforce-heart.mp3: Invalid data",
+            "cannot write 09_dragonforce-heart.ogg.part",
+        ] {
+            let out = without_file(said, file);
+            assert!(out.contains("<file>"), "{out}");
+            assert!(!out.contains("dragonforce") && !out.contains("Temp Edit"), "{out}");
+        }
+        // A one-letter name is not cut out of every word.
+        assert_eq!(without_file("a bad a.mp3", Path::new("/x/a.mp3")), "a bad <file>");
+        #[cfg(windows)]
+        assert_eq!(
+            without_file(r"Error opening 'C:\\Temp Edit\\My Song.mp3': C:\Temp Edit\My Song.mp3 C:/Temp Edit/My Song.mp3",
+                         Path::new(r"C:\Temp Edit\My Song.mp3")),
+            "Error opening '<file>': <file> <file>"
+        );
+    }
+
+    #[test]
+    fn a_missing_ffmpeg_and_one_that_does_not_start_are_told_apart() {
+        use std::io::{Error, ErrorKind};
+        let missing = || Err(Error::new(ErrorKind::NotFound, "program not found"));
+        assert_eq!(describe_ffmpeg(false, &missing()), "not found (optional)");
+        assert_eq!(
+            describe_ffmpeg(true, &missing()),
+            "set in Settings, but it does not start: program not found"
+        );
+        let denied = Err(Error::new(ErrorKind::PermissionDenied, "Access is denied. (os error 5)"));
+        assert!(describe_ffmpeg(false, &denied).starts_with("on the PATH, but it does not start: Access"));
     }
 
     #[test]
@@ -896,12 +1100,16 @@ mod tests {
                 "onnxruntime": {"ok": false, "error": "ImportError: DLL load failed while importing onnxruntime_pybind11_state: The specified module could not be found."}
             },
             "model": {"ok": false, "error": "ModelNotInstalled: The neural engine needs the `onnxruntime` package"},
+            "mp3": {"ok": false, "error": "RuntimeError: the plain MP3 did not import"},
             "chart": null, "system_vc_runtime": ["vcruntime140.dll"], "errors": ["…"]
         }));
         let red = Redaction::new(vec![("/home/sam".into(), "~".into())], "sam".into(), vec!["My Song".into()]);
         let media = json!({"checked": true, "ok": false, "missing": ["appsrc", "decodebin"]});
+        let mut m = machine();
+        m.ffmpeg = "set in Settings, but it does not start: /home/sam/ffmpeg".into();
+        m.imports = vec!["  FAILED: .mp3 of My Song".into()];
         let text = format_report(
-            &machine(),
+            &m,
             &selftest,
             &media,
             Some("job exited with code 1: could not read /home/sam/x/My Song.ogg"),
@@ -917,6 +1125,8 @@ mod tests {
             "  numpy: ok 2.5.5",
             "  onnxruntime: FAILED — ImportError: DLL load failed",
             "  model: FAILED — ModelNotInstalled",
+            "  MP3 import without ffmpeg: FAILED — RuntimeError: the plain MP3 did not import",
+            "ffmpeg: set in Settings, but it does not start: ~/ffmpeg\n  FAILED: .mp3 of <song>\n",
             "VC++ runtime taken from Windows, not the app: vcruntime140.dll",
             "Audio playback (GStreamer): MISSING appsrc, decodebin",
             "Last error: job exited with code 1: could not read ~/x/<song>.ogg",

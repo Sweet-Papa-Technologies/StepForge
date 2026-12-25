@@ -112,6 +112,39 @@ def write_clip(path: Path, seconds: int = CLIP_SECONDS, bpm: float = CLIP_BPM) -
     sf.write(str(path), np.stack([y, y], axis=1), sr)
 
 
+def check_mp3() -> dict:
+    """Import two short MP3s the way the app does without ffmpeg: an ordinary
+    one, and one with a hole in it, which only converts on the second attempt
+    (`audio_convert`). Tells "MP3s do not work on this machine" from "there is
+    something about that one file"."""
+    out = {"ok": False, "plain": None, "damaged": None, "error": None}
+    try:
+        import soundfile as sf
+        from .audio_convert import to_ogg
+        with tempfile.TemporaryDirectory(prefix="stepforge-selftest-") as tmp:
+            wav, mp3 = Path(tmp) / "clip.wav", Path(tmp) / "clip.mp3"
+            write_clip(wav, seconds=5)
+            y, sr = sf.read(str(wav), dtype="float32")
+            sf.write(str(mp3), y, sr, format="MP3", subtype="MPEG_LAYER_III")
+            data = mp3.read_bytes()
+            for name, content in (("plain", data),
+                                  ("damaged", data[:len(data) // 2] + bytes(5000) + data[len(data) // 2:])):
+                mp3.write_bytes(content)
+                try:
+                    r = to_ogg(mp3, Path(tmp) / "clip.ogg")
+                except Exception as e:
+                    raise RuntimeError(f"the {name} MP3 did not import: {describe(e)}") from e
+                if abs(r["seconds"] - 5) > 0.5:
+                    raise RuntimeError(f"the {name} MP3 came out {r['seconds']} s long, not 5 s")
+                out[name] = r["method"]
+        out["ok"] = True
+    except BaseException as e:                     # noqa: BLE001
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        out["error"] = describe(e)
+    return out
+
+
 def read_charts(ssc: Path) -> dict:
     """{difficulty: note count} from a written .ssc, read back with the same
     library the game-facing writer uses. Raises if the file is not a simfile."""
@@ -278,7 +311,7 @@ def run_selftest(chart: bool = False, model_dir=None, self_contained: bool = Fal
         "platform": platform.platform(),
         "machine": platform.machine(),
         "modules": check_modules(),
-        "model": None, "chart": None, "system_vc_runtime": [], "errors": [],
+        "model": None, "mp3": None, "chart": None, "system_vc_runtime": [], "errors": [],
     }
     for name, m in report["modules"].items():
         if not m["ok"]:
@@ -291,6 +324,10 @@ def run_selftest(chart: bool = False, model_dir=None, self_contained: bool = Fal
     report["model"] = check_model(model_dir)
     if not report["model"]["ok"]:
         report["errors"].append(f"the model did not load: {report['model']['error']}")
+    if all(report["modules"].get(m, {}).get("ok") for m in ("numpy", "soundfile")):
+        report["mp3"] = check_mp3()
+        if not report["mp3"]["ok"]:
+            report["errors"].append(f"importing an MP3 without ffmpeg failed: {report['mp3']['error']}")
     if chart:
         if report["errors"]:
             report["chart"] = {"ok": False, "error": "skipped: the checks above failed"}
@@ -336,6 +373,8 @@ def main(argv=None) -> int:
             print(f"{name:<14} {'ok ' + str(m.get('version') or '') if m['ok'] else m['error']}")
         model = report.get("model") or {}
         print(f"{'model':<14} {'ok ' + str(model.get('version') or '') if model.get('ok') else model.get('error')}")
+        if report.get("mp3"):
+            print(f"{'mp3 import':<14} {'ok' if report['mp3']['ok'] else report['mp3']['error']}")
         if report.get("chart"):
             c = report["chart"]
             print(f"{'chart':<14} {'ok ' + json.dumps(c['charts']) + ' polished ' + json.dumps(c['polish']) if c['ok'] else c['error']}")

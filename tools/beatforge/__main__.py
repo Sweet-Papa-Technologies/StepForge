@@ -409,10 +409,15 @@ def cmd_to_ogg(a):
     """Transcode an audio file to Ogg Vorbis without ffmpeg, through libsndfile
     (the `soundfile` wheels bundle it). Reads WAV, FLAC, OGG/Opus, AIFF and MP3;
     the desktop app uses this to import audio when ffmpeg is not installed.
-    Prints one json object; exits 1 when the file cannot be read or written."""
-    from .audio_convert import to_ogg
+    Prints one json object; exits 1 when the file cannot be read or written.
+    `cause` and `source` say what was wrong with a file that failed, or that
+    converted only on the second attempt; the app puts them in bug reports."""
+    from .audio_convert import ConversionError, to_ogg
     try:
         info = to_ogg(a.src, a.out)
+    except ConversionError as e:
+        print(json.dumps({"ok": False, "error": str(e), "cause": e.cause, "source": e.source}))
+        return 1
     except Exception as e:                       # noqa: BLE001 — reported, not raised
         print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}))
         return 1
