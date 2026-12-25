@@ -19,6 +19,7 @@
 //!   StepForge --headless status              (what the GUI is told about the engine)
 //!   StepForge --headless selftest            (does this install work? exit 0/1)
 //!   StepForge --headless diagnostics         (the "Copy diagnostics" text, on stderr)
+//!   StepForge --headless import --file song.mp3   (add a song to the library)
 //!   StepForge --headless generate --track my_song --difficulties easy,hard
 //!   StepForge --headless generate --track my_song --difficulties easy,hard \
 //!       --style-preset itg_stamina --style-json '{"jump_share":0.12}'
@@ -341,7 +342,7 @@ pub fn main(ctx: tauri::Context) -> ! {
         .cloned()
         .collect();
     let sub = rest.first().cloned().unwrap_or_else(|| {
-        fail("usage: --headless <tracks|settings|status|selftest|diagnostics|generate|install|batch> [flags]")
+        fail("usage: --headless <tracks|settings|status|selftest|diagnostics|import|generate|install|batch> [flags]")
     });
     let (kv, flags) = parse_flags(&rest[1..]);
 
@@ -413,6 +414,21 @@ pub fn main(ctx: tauri::Context) -> ! {
             eprintln!("{}", crate::diagnostics::report(&handle));
             out(json!({"ok": true, "op": "diagnostics"}));
             true
+        }
+        // The Library's import, and what the diagnostics would say about it.
+        "import" => {
+            let res = crate::commands::import_track(handle.clone(), need(&kv, "file").clone(), None);
+            let log = crate::diagnostics::import_lines();
+            match res {
+                Ok(t) => {
+                    out(json!({"ok": true, "op": "import", "track": t, "log": log}));
+                    true
+                }
+                Err(e) => {
+                    out(json!({"ok": false, "op": "import", "error": e, "log": log}));
+                    false
+                }
+            }
         }
         "generate" => generate(&handle, &kv, &flags),
         "install" => install(&handle, &kv),

@@ -55,6 +55,17 @@ def test_each_failure_gets_its_own_line_in_the_report(monkeypatch):
     assert r["chart"] == {"ok": False, "error": "skipped: the checks above failed"}
 
 
+def test_the_self_test_imports_an_ordinary_and_a_damaged_mp3(monkeypatch):
+    assert selftest.check_mp3() == {"ok": True, "plain": "direct", "damaged": "frames", "error": None}
+    from beatforge import audio_convert
+    def broken(*a, **k):
+        raise RuntimeError("Unspecified internal error.")
+    monkeypatch.setattr(audio_convert, "to_ogg", broken)
+    m = selftest.check_mp3()
+    assert m["ok"] is False
+    assert "the plain MP3 did not import: RuntimeError: Unspecified internal error." in m["error"]
+
+
 def test_a_folder_without_a_model_is_a_missing_model_not_a_crash(tmp_path):
     m = selftest.check_model(tmp_path)
     assert m["ok"] is False and m["weights_present"] is False

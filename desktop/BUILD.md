@@ -135,6 +135,7 @@ Each one runs the app's own self-test, `StepForge --headless selftest`, with a
 new, empty profile — once at a plain path and once at one with spaces and
 non-ASCII characters. The self-test (`python -m beatforge.selftest` underneath)
 imports every engine dependency, onnxruntime among them, loads both models,
+converts two MP3s without ffmpeg (an ordinary one and one with a hole in it),
 charts a 20-second synthesized clip through the real command line and reads the
 `.ssc` back. On Linux it also checks that the GStreamer elements the Results
 screen plays audio with can be created. It exits 0 only if all of that passed.
@@ -372,6 +373,11 @@ changing one on either side breaks the app silently, so they are worth knowing.
   app runs the same ffmpeg recipe as `batch_stepforge.transcode`
   (`-vn -map 0:a:0 -c:a libvorbis -q:a 6`, `-vn` so embedded album art doesn't become
   a theora stream soundfile can't decode) and writes `<base>.ogg` to *both* roots.
+- **When someone reports a file that will not import**, ask for Copy diagnostics
+  from the same session: it lists how each import went, what the file is (format,
+  encoder, where its non-audio bytes are) and why ffmpeg was not used. The error
+  message carries the same facts. `StepForge --headless import --file x.mp3` runs
+  the same import from a script.
 - Unregistered ids work fine (base == id). Registration only affects the
   **title/artist** baked into exports — the Library's metadata editor writes
   `TRACK_META['<id>'] = ('Title', 'Artist')` into `config.py`, the same convention as
