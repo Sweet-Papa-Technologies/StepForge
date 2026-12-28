@@ -30,8 +30,8 @@ sent, and Settings has a switch to turn it off.)
 
 <p align="center">
   <img src="docs/media/gameplay.gif" alt="A StepForge chart played in ITGmania" width="80%"><br>
-  <sub>A StepForge chart (Hard) of <em>Lucky Lucky</em> by Sweet Papa &amp; the Tones, played on autoplay in ITGmania.
-  More footage: <a href="docs/media/">docs/media</a>.</sub>
+  <sub>A StepForge Flow v1.9 chart (Challenge) of <em>Set Fire to the Sound</em> by Sweet Papa &amp; the Tones, played on autoplay in ITGmania.<br>
+  <a href="https://youtu.be/LqZ4brk_8QE"><strong>Watch the 50-second trailer</strong></a>, with Classic and v1.9 side by side. More footage: <a href="docs/media/">docs/media</a>.</sub>
 </p>
 
 ## Download
