@@ -1,4 +1,4 @@
-//! What a song is called: its title and artist.
+//! What a song is called: its title and artist, and the folder it is exported to.
 //!
 //! Kept in `build/song_meta.json`, beside `packs.json`: user data, which an app
 //! update leaves alone. (Up to beta 12 names were appended to the engine's
@@ -19,6 +19,14 @@ pub struct SongMeta {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    /// Folder name in a game or an export; blank = the song's base, as it was for
+    /// every song before beta 14 (see `installs::folder_of`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+}
+
+fn named(title: &str, artist: &str) -> SongMeta {
+    SongMeta { title: title.into(), artist: artist.into(), folder: String::new() }
 }
 
 /// Track id -> what it is called.
@@ -54,8 +62,10 @@ fn clean(s: &str) -> String {
     s.split(|c: char| c.is_control()).map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-pub fn save(root: &Path, id: &str, title: &str, artist: &str) -> Result<SongMeta, String> {
-    let meta = SongMeta { title: clean(title), artist: clean(artist) };
+/// Save a song's title and artist, and with `folder` its folder name (already
+/// made safe). Without, it keeps the one it has.
+pub fn save(root: &Path, id: &str, title: &str, artist: &str, folder: Option<&str>) -> Result<SongMeta, String> {
+    let mut meta = SongMeta { title: clean(title), artist: clean(artist), folder: String::new() };
     if id.trim().is_empty() {
         return Err("no song given".into());
     }
@@ -63,6 +73,8 @@ pub fn save(root: &Path, id: &str, title: &str, artist: &str) -> Result<SongMeta
         return Err("a song needs a title".into());
     }
     let mut names = load(root)?;
+    let had = names.get(id).map(|m| m.folder.as_str()).unwrap_or_default();
+    meta.folder = folder.unwrap_or(had).to_string();
     names.insert(id.to_string(), meta.clone());
     store(root, &names)?;
     Ok(meta)
@@ -98,7 +110,7 @@ fn legacy_line(line: &str) -> Option<(String, SongMeta)> {
     let parts = python_strings(line.strip_prefix("TRACK_META[")?);
     match parts.as_slice() {
         [id, title, artist] if !title.is_empty() => {
-            Some((id.clone(), SongMeta { title: title.clone(), artist: artist.clone() }))
+            Some((id.clone(), named(title, artist)))
         }
         _ => None,
     }
@@ -132,7 +144,7 @@ pub fn suggest(file: &Path) -> SongMeta {
     if tags.title.is_empty() {
         // The artist the file states beats one guessed from its name.
         let artist = if tags.artist.is_empty() { guess.artist } else { tags.artist };
-        return SongMeta { title: guess.title, artist };
+        return named(&guess.title, &artist);
     }
     tags
 }
@@ -142,10 +154,10 @@ fn read_tags(file: &Path) -> Option<SongMeta> {
     let find = |get: &dyn Fn(&lofty::tag::Tag) -> Option<String>| {
         tagged.primary_tag().into_iter().chain(tagged.tags()).filter_map(get).map(|s| clean(&s)).find(|s| !s.is_empty())
     };
-    Some(SongMeta {
-        title: find(&|t| t.title().map(|s| s.to_string())).unwrap_or_default(),
-        artist: find(&|t| t.artist().map(|s| s.to_string())).unwrap_or_default(),
-    })
+    Some(named(
+        &find(&|t| t.title().map(|s| s.to_string())).unwrap_or_default(),
+        &find(&|t| t.artist().map(|s| s.to_string())).unwrap_or_default(),
+    ))
 }
 
 /// `01 - Artist - Song_Name` -> Artist, Song Name.
@@ -168,9 +180,9 @@ pub fn from_file_name(stem: &str) -> SongMeta {
     let parts = rest.split_once(" - ").or_else(|| rest.split_once(" – "));
     match parts {
         Some((a, t)) if !a.trim().is_empty() && !t.trim().is_empty() => {
-            SongMeta { title: t.trim().into(), artist: a.trim().into() }
+            named(t.trim(), a.trim())
         }
-        _ => SongMeta { title: if rest.is_empty() { "Song".into() } else { rest.into() }, artist: String::new() },
+        _ => named(if rest.is_empty() { "Song" } else { rest }, ""),
     }
 }
 
@@ -185,18 +197,23 @@ mod tests {
         d
     }
     fn m(title: &str, artist: &str) -> SongMeta {
-        SongMeta { title: title.into(), artist: artist.into() }
+        named(title, artist)
     }
 
     #[test]
     fn names_survive_a_round_trip_and_stay_on_one_line() {
         let d = tmp("round");
-        save(&d, "a", " Don't \"Stop\"\nNow ", "봄; Day").unwrap();
-        save(&d, "b", "Two", "").unwrap();
+        save(&d, "a", " Don't \"Stop\"\nNow ", "봄; Day", None).unwrap();
+        save(&d, "b", "Two", "", None).unwrap();
         let n = load(&d).unwrap();
         assert_eq!(n["a"], m("Don't \"Stop\" Now", "봄; Day"));
         assert_eq!(n["b"], m("Two", ""));
-        assert!(save(&d, "a", "  ", "x").is_err(), "a title is required");
+        assert!(save(&d, "a", "  ", "x", None).is_err(), "a title is required");
+        assert!(!std::fs::read_to_string(path(&d)).unwrap().contains("folder"), "as beta 13 writes it");
+        // A folder name stays until another is given.
+        save(&d, "a", "T", "A", Some("A - T")).unwrap();
+        save(&d, "a", "New", "A", None).unwrap();
+        assert_eq!(load(&d).unwrap()["a"].folder, "A - T");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -205,7 +222,7 @@ mod tests {
         let d = tmp("damaged");
         std::fs::create_dir_all(d.join("build")).unwrap();
         std::fs::write(path(&d), "{ not json").unwrap();
-        assert!(save(&d, "a", "T", "A").is_err());
+        assert!(save(&d, "a", "T", "A", None).is_err());
         assert_eq!(std::fs::read_to_string(path(&d)).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -220,7 +237,7 @@ mod tests {
             format!("TRACK_META['fm2_x'] = ('Shipped', 'Us')\n\n{LEGACY_MARKER}\n{line}\nTRACK_META['mine'] = ('Old', '')\n"),
         )
         .unwrap();
-        save(&d, "mine", "New", "Me").unwrap();
+        save(&d, "mine", "New", "Me", None).unwrap();
         assert_eq!(adopt_legacy(&d).unwrap(), 1);
         let n = load(&d).unwrap();
         assert_eq!(n["don_t"], m("Don't (Stop)", "A \\ B"));
