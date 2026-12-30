@@ -49,12 +49,33 @@ export function polishes(s: Pick<Settings, "chartModel">): boolean {
   return chartModelOf(s.chartModel).polish;
 }
 
+/** What each profile asks for is in the engine's `polisher/data/profiles`. */
 export const POLISH_PROFILES = [
-  { key: "sm_casual", label: "Casual" },
-  { key: "ddr", label: "DDR" },
-  { key: "itg_tech", label: "ITG tech" },
-  { key: "itg_stamina", label: "ITG stamina" },
-  { key: "keyboard", label: "Keyboard" },
+  {
+    key: "sm_casual",
+    label: "Casual",
+    hint: "Comfortable to play. Simple crossovers only, no technical patterns.",
+  },
+  {
+    key: "ddr",
+    label: "DDR",
+    hint: "More turning and body movement, with crossovers that suit the level.",
+  },
+  {
+    key: "itg_tech",
+    label: "ITG tech",
+    hint: "Rolls and technical footwork, plus streams on Hard and above.",
+  },
+  {
+    key: "itg_stamina",
+    label: "ITG stamina",
+    hint: "Built around streams on Hard and above, with steady footwork at speed.",
+  },
+  {
+    key: "keyboard",
+    label: "Keyboard",
+    hint: "For playing with your hands: chords, jumpstreams and jacks.",
+  },
 ] as const;
 export type PolishProfile = (typeof POLISH_PROFILES)[number]["key"];
 
@@ -96,6 +117,10 @@ export function polishBackend(raw: unknown): PolishBackend {
 
 export function polishProfileLabel(raw: unknown): string {
   return POLISH_PROFILES.find((p) => p.key === raw)?.label ?? String(raw ?? "");
+}
+
+export function polishProfileHint(raw: unknown): string {
+  return POLISH_PROFILES.find((p) => p.key === raw)?.hint ?? "";
 }
 
 /** The model part of a `generate_charts` request: which release charts the

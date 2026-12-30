@@ -13,6 +13,8 @@ import { useSettings } from "../stores/settings";
 import { useNeural } from "../stores/neural";
 import { useBatch } from "../stores/batch";
 import type { Analysis, ChartEngine, PackInfo, SongAssets, Track } from "../lib/types";
+import { chosenDifficulties } from "../lib/difficulties";
+import DifficultyPicker from "../components/DifficultyPicker.vue";
 import PackCombobox from "../components/PackCombobox.vue";
 import DropZone from "../components/DropZone.vue";
 import ImportSongs from "../components/ImportSongs.vue";
@@ -320,6 +322,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 const batchOpen = ref(false);
 const batchPack = ref("");
 const batchInstall = ref(true);
+/** The difficulties to make: the selection the Generate screen uses too. */
+const batchOffered = ref<string[]>([]);
+const batchDiffs = ref<string[]>([]);
+function pickBatchDiffs(picked: string[]) {
+  batchDiffs.value = picked;
+  settings.value.difficulties = picked;
+  void settings.save();
+}
+/** Ticked songs that have charts, when the run would not make every difficulty:
+ *  a run writes the song folder anew, so the rest are gone afterwards. */
+const batchDropsFrom = computed(() =>
+  batchDiffs.value.length && batchDiffs.value.length < batchOffered.value.length
+    ? batchTracks.value.filter((t) => t.targets.includes("stepforge")).length
+    : 0,
+);
 /** The engine a batch uses: StepForge charts with its onboard model only. */
 const batchEngine = computed<ChartEngine>(() => "neural");
 const batchEngineLabel = computed(() =>
@@ -330,6 +347,7 @@ const batchTracks = computed(() => checkedTracks.value);
 const batchBlocker = computed(() => {
   if (!lib.engineReady) return "The engine environment is not ready.";
   if (!batchTracks.value.length) return "Tick the songs to chart first.";
+  if (!batchDiffs.value.length) return "Pick at least one difficulty.";
   if (batchEngine.value === "llm")
     return "A batch runs only on a local engine, so it can never run up a bill. Choose Neural or Deterministic on the Generate screen.";
   if (batchEngine.value === "neural" && !neural.ready) return "The neural model is not installed. See Settings.";
@@ -341,6 +359,9 @@ async function openBatch() {
   await neural.load();
   if (!packInfo.value) packInfo.value = await api.listPacks();
   batchPack.value = settings.value.lastPack ?? "";
+  const [offered, defaults] = await Promise.all([api.difficultiesFor("stepforge"), api.defaultDifficultiesFor("stepforge")]);
+  batchOffered.value = offered;
+  batchDiffs.value = chosenDifficulties(settings.value.difficulties, offered, defaults);
   batchOpen.value = true;
 }
 async function startBatch() {
@@ -363,7 +384,7 @@ async function startBatch() {
   await batch.start({
     tracks,
     engine: batchEngine.value,
-    difficulties: await api.difficultiesFor("stepforge"),
+    difficulties: [...batchDiffs.value],
     stylePreset: preset && neural.presets.includes(preset) ? preset : null,
     styleJson: Object.keys(style).length ? JSON.stringify(style) : null,
     optionsJson: optionsJson(settings.value.neuralOptions),
@@ -526,11 +547,12 @@ async function saveMeta() {
     <div v-if="batchOpen" class="border-b border-outline-variant bg-surface-container px-margin-desktop py-3 flex flex-wrap items-center gap-3 text-[12px]">
       <span class="text-on-surface">
         Chart the <b>{{ batchTracks.length }}</b> selected {{ batchTracks.length === 1 ? "song" : "songs" }}
-        with <b>{{ batchEngineLabel }}</b>, all five difficulties. Songs are analyzed first if they need it.
+        with <b>{{ batchEngineLabel }}</b>. Songs are analyzed first if they need it.
         Model: <b>{{ chartModelOf(settings.value.chartModel).label }}</b><template v-if="chartModelOf(settings.value.chartModel).polish">
           (each chart is polished for {{ polishProfileLabel(settings.value.polishProfile) }})</template>, as set on the
         Generate screen.
       </span>
+      <DifficultyPicker small :model-value="batchDiffs" :offered="batchOffered" @update:model-value="pickBatchDiffs" />
       <label class="text-on-surface-variant">Pack</label>
       <div class="w-56 flex"><PackCombobox v-model="batchPack" :options="packOptions" placeholder="Leave songs unfiled" /></div>
       <label class="flex items-center gap-2 text-on-surface-variant" :class="{ 'opacity-40': !packInfo?.songsDirExists }">
@@ -538,6 +560,10 @@ async function saveMeta() {
         Install to the game
       </label>
       <span v-if="batchBlocker" class="text-tertiary-fixed-dim basis-full">{{ batchBlocker }}</span>
+      <span v-else-if="batchDropsFrom" class="text-tertiary-fixed-dim basis-full">
+        {{ batchDropsFrom === 1 ? "1 of these songs already has charts" : `${batchDropsFrom} of these songs already have charts` }}.
+        Generating replaces them, so difficulties you leave out here will be removed.
+      </span>
       <div class="ml-auto flex gap-2">
         <button class="px-3 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant" @click="batchOpen = false">Cancel</button>
         <button

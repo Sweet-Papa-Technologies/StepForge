@@ -178,6 +178,8 @@ export interface Settings {
   polishBackend: string;
   /** The pack last filed under in the Library; offered for the next song. */
   lastPack: string;
+  /** Difficulties selected on the Generate screen and for a bulk run; empty = the defaults. */
+  difficulties: string[];
 }
 
 /** The engines the Generate screen offers for the StepMania target. */

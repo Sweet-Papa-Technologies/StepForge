@@ -7,11 +7,15 @@ import { useSettings } from "../stores/settings";
 import { useNeural } from "../stores/neural";
 import { neuralProblem } from "../lib/engineProblems";
 import { api } from "../lib/api";
+import { chosenDifficulties } from "../lib/difficulties";
+import { LET_MODEL_DECIDE, PRESET_HELP, SLIDER_HELP, SLIDER_WARNING } from "../lib/styleHelp";
 import type { ChartEngine, NeuralStyleField, Target } from "../lib/types";
 import { cleanOptions, optionsJson } from "../lib/decodeOptions";
 import {
-  CHART_MODELS, POLISH_BACKENDS, POLISH_PROFILES, chartModelOf, polishBackend, polishRequest,
+  CHART_MODELS, POLISH_BACKENDS, POLISH_PROFILES, chartModelOf, polishBackend, polishProfileHint, polishRequest,
 } from "../lib/polish";
+import DifficultyPicker from "../components/DifficultyPicker.vue";
+import InfoTip from "../components/InfoTip.vue";
 import StagePipeline from "../components/StagePipeline.vue";
 import RhythmOptions from "../components/RhythmOptions.vue";
 import EngineBanner from "../components/EngineBanner.vue";
@@ -79,6 +83,8 @@ const activePreset = computed(() => {
   const p = settings.value.neuralStylePreset;
   return p && neural.presets.includes(p) ? p : null;
 });
+/** What the chosen preset does, or that there is none. */
+const presetHelp = computed(() => (activePreset.value ? PRESET_HELP[activePreset.value] : LET_MODEL_DECIDE));
 function presetLabel(p: string) {
   const s = p.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -202,23 +208,13 @@ function pickModel(key: string) {
   void settings.save();
 }
 
-/** A style slider that needs a word of warning. Streams: from 45% up the
- *  engine writes Hard and Challenge in Stream mode (STREAM_ROUTE_MIN_SHARE). */
-const STYLE_HINTS: Record<string, { tip: string; from: number; note: string }> = {
-  stream_share: {
-    tip: "Streams: how much of the chart is runs of 16th notes. High values produce stamina-grade 16th runs.",
-    from: 0.45,
-    note: "From 45% up, Hard and Challenge are written as long 16th-note runs with real breaks: stamina-grade charts.",
-  },
-};
-function styleTip(f: NeuralStyleField) {
-  return STYLE_HINTS[f.key]?.tip ?? `Tick to set ${f.label} yourself`;
-}
-/** The warning itself, once the slider is set high enough for it to apply. */
+/** A slider's warning, once it is set high enough for it to apply. */
 function styleNote(f: NeuralStyleField) {
-  const h = STYLE_HINTS[f.key];
-  return h && styleIsSet(f.key) && styleValue(f) >= h.from ? h.note : null;
+  const w = SLIDER_WARNING[f.key];
+  return w && styleIsSet(f.key) && styleValue(f) >= w.from ? w.note : null;
 }
+/** Id of a slider's explanation, for `aria-describedby`. */
+const helpId = (f: NeuralStyleField) => (SLIDER_HELP[f.key] ? `about-${f.key}` : undefined);
 
 /** The backend the saved choice resolves to, for its explanation. */
 const polishBackendChoice = computed(
@@ -264,24 +260,38 @@ const blockers = computed(() => {
 });
 const canGenerate = computed(() => !blockers.value.length && !running.value);
 
-async function loadDiffs(resetSelection = true) {
-  availableDiffs.value = await api.difficultiesFor(target.value);
-  if (resetSelection) selectedDiffs.value = await api.defaultDifficultiesFor(target.value);
+/** The selection is remembered for StepMania, the target the app offers. */
+async function loadDiffs() {
+  const [offered, defaults] = await Promise.all([
+    api.difficultiesFor(target.value),
+    api.defaultDifficultiesFor(target.value),
+  ]);
+  availableDiffs.value = offered;
+  selectedDiffs.value =
+    target.value === "stepforge" ? chosenDifficulties(settings.value.difficulties, offered, defaults) : defaults;
 }
-
-function toggleDiff(d: string) {
-  if (isNative.value) {
-    // `chart --difficulty` takes exactly one argparse choice.
-    selectedDiffs.value = [d];
-    return;
-  }
-  selectedDiffs.value = selectedDiffs.value.includes(d)
-    ? selectedDiffs.value.filter((x) => x !== d)
-    : [...selectedDiffs.value, d];
+function pickDiffs(picked: string[]) {
+  selectedDiffs.value = picked;
+  if (target.value !== "stepforge") return;
+  settings.value.difficulties = picked;
+  void settings.save();
 }
+watch(target, loadDiffs);
 
-// Explicit arg: watch would otherwise pass the new target as `resetSelection`.
-watch(target, () => loadDiffs(true));
+/** Difficulties this song has charts for. A run writes the song folder anew, so
+ *  those it does not make are gone afterwards. */
+const chartedDiffs = ref<string[]>([]);
+async function loadCharted() {
+  const base = baseId.value;
+  const sets = base ? await api.listResults(base) : [];
+  if (base === baseId.value) chartedDiffs.value = sets.find((s) => s.target === target.value)?.difficulties ?? [];
+}
+watch([baseId, target], loadCharted, { immediate: true });
+const dropped = computed(() =>
+  selectedDiffs.value.length && !isNative.value
+    ? availableDiffs.value.filter((d) => chartedDiffs.value.includes(d) && !selectedDiffs.value.includes(d))
+    : [],
+);
 
 async function generate() {
   const t = track.value;
@@ -307,7 +317,7 @@ async function generate() {
 watch(
   () => job.value?.running,
   async (isRunning, was) => {
-    if (was && !isRunning && job.value?.success) await lib.refresh();
+    if (was && !isRunning && job.value?.success) await Promise.all([lib.refresh(), loadCharted()]);
   },
 );
 
@@ -359,8 +369,7 @@ onMounted(async () => {
   // pipeline and console survive navigating away and back.
   const existing = engine.jobFor("generate", track.value?.id);
   if (existing) jobId.value = existing.id;
-  // Keep the chosen difficulties while a run is in flight.
-  await loadDiffs(!existing?.running);
+  await loadDiffs();
 });
 </script>
 
@@ -413,22 +422,12 @@ onMounted(async () => {
           <label class="font-label-mono text-label-mono text-on-surface-variant uppercase block">
             {{ isNative ? "Difficulty (one per run)" : "Difficulties to Generate" }}
           </label>
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-for="d in availableDiffs"
-              :key="d"
-              type="button"
-              class="px-4 py-2 rounded-full border font-body-md text-body-md capitalize transition-colors"
-              :class="
-                selectedDiffs.includes(d)
-                  ? 'bg-surface-variant border-primary text-primary'
-                  : 'border-outline-variant text-on-surface hover:bg-surface-variant'
-              "
-              @click="toggleDiff(d)"
-            >
-              {{ d }}
-            </button>
-          </div>
+          <!-- `chart --difficulty`, the native target, takes exactly one. -->
+          <DifficultyPicker :model-value="selectedDiffs" :offered="availableDiffs" :single="isNative" @update:model-value="pickDiffs" />
+          <p v-if="dropped.length" class="text-[11px] text-tertiary-fixed-dim">
+            Generating replaces this song’s charts. It has <span class="capitalize">{{ dropped.join(", ") }}</span> too, which
+            will be removed unless you select {{ dropped.length === 1 ? "it" : "them" }} as well.
+          </p>
         </div>
 
         <div class="space-y-3 bg-surface-container p-4 rounded-xl border border-outline-variant">
@@ -492,8 +491,10 @@ onMounted(async () => {
             </div>
 
             <div>
-              <label class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Style preset</label>
+              <label for="style-preset" class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Style preset</label>
               <select
+                id="style-preset"
+                aria-describedby="style-preset-help"
                 v-model="settings.value.neuralStylePreset"
                 class="w-full bg-surface-container-lowest border border-outline-variant text-on-surface rounded-lg p-3 font-body-md focus:border-secondary outline-none disabled:opacity-40"
                 @change="settings.save()"
@@ -501,6 +502,7 @@ onMounted(async () => {
                 <option value="">Let the model decide</option>
                 <option v-for="p in neural.presets" :key="p" :value="p">{{ presetLabel(p) }}</option>
               </select>
+              <p v-if="presetHelp" id="style-preset-help" class="text-[11px] text-on-surface-variant mt-1">{{ presetHelp }}</p>
             </div>
 
             <!-- Rhythm: enforced by the decoder, like the difficulty's own limits -->
@@ -575,21 +577,20 @@ onMounted(async () => {
             <div v-if="neural.fields.length">
               <label class="font-label-mono text-label-mono text-on-surface-variant uppercase block mb-2">Style sliders</label>
               <div class="space-y-1.5">
-                <div v-for="f in neural.fields" :key="f.key" class="flex flex-wrap items-center gap-x-3">
-                  <label class="flex items-center gap-2 w-36 shrink-0 cursor-pointer" :title="styleTip(f)">
-                    <input
-                      type="checkbox"
-                      class="accent-[#bc13fe] cursor-pointer"
-                      :checked="styleIsSet(f.key)"
-                      @change="toggleStyle(f, ($event.target as HTMLInputElement).checked)"
-                    />
-                    <span class="font-body-md text-[13px] truncate" :class="styleIsSet(f.key) ? 'text-on-surface' : 'text-on-surface-variant'">{{ f.label }}</span>
-                    <span
-                      v-if="STYLE_HINTS[f.key]"
-                      class="material-symbols-outlined text-[14px] text-on-surface-variant"
-                      aria-hidden="true"
-                    >info</span>
-                  </label>
+                <div v-for="f in neural.fields" :key="f.key" class="relative flex flex-wrap items-center gap-x-3">
+                  <div class="flex items-center gap-1.5 w-40 shrink-0">
+                    <label class="flex items-center gap-2 min-w-0 cursor-pointer" :title="`Tick to set ${f.label} yourself`">
+                      <input
+                        type="checkbox"
+                        class="accent-[#bc13fe] cursor-pointer"
+                        :aria-describedby="helpId(f)"
+                        :checked="styleIsSet(f.key)"
+                        @change="toggleStyle(f, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="font-body-md text-[13px] truncate" :class="styleIsSet(f.key) ? 'text-on-surface' : 'text-on-surface-variant'">{{ f.label }}</span>
+                    </label>
+                    <InfoTip v-if="SLIDER_HELP[f.key]" :id="helpId(f)!" :label="f.label" :text="SLIDER_HELP[f.key]" />
+                  </div>
                   <input
                     type="range"
                     class="flex-1 min-w-0 accent-[#bc13fe] disabled:opacity-30"
@@ -599,14 +600,14 @@ onMounted(async () => {
                     :value="styleValue(f)"
                     :disabled="!styleIsSet(f.key)"
                     :aria-label="f.label"
-                    :title="STYLE_HINTS[f.key]?.tip"
+                    :aria-describedby="helpId(f)"
                     @input="setStyle(f, ($event.target as HTMLInputElement).value)"
                     @change="settings.save()"
                   />
                   <span class="w-12 shrink-0 text-right font-label-mono text-[11px]" :class="styleIsSet(f.key) ? 'text-on-surface' : 'text-on-surface-variant'">
                     {{ styleIsSet(f.key) ? styleLabel(f, styleValue(f)) : "auto" }}
                   </span>
-                  <p v-if="styleNote(f)" class="basis-full pl-[9.75rem] text-[11px] text-tertiary-fixed-dim" role="note">
+                  <p v-if="styleNote(f)" class="basis-full pl-[10.75rem] text-[11px] text-tertiary-fixed-dim" role="note">
                     {{ styleNote(f) }}
                   </p>
                 </div>
@@ -641,12 +642,16 @@ onMounted(async () => {
               <label for="polish-profile" class="block text-[11px] text-on-surface-variant mb-1">Polish for</label>
               <select
                 id="polish-profile"
+                aria-describedby="polish-profile-help"
                 v-model="settings.value.polishProfile"
                 class="w-full bg-surface-container-lowest border border-outline-variant text-on-surface rounded-lg p-3 font-body-md focus:border-secondary outline-none"
                 @change="settings.save()"
               >
                 <option v-for="p in POLISH_PROFILES" :key="p.key" :value="p.key">{{ p.label }}</option>
               </select>
+              <p id="polish-profile-help" class="text-[11px] text-on-surface-variant mt-1">
+                {{ polishProfileHint(settings.value.polishProfile) }}
+              </p>
             </div>
             <div>
               <span id="polish-backend" class="block text-[11px] text-on-surface-variant mb-1">Listens with</span>
