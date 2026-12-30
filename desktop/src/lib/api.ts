@@ -100,10 +100,10 @@ export const api = {
   installToGame: (opts: { base?: string; pack?: string }) =>
     invoke<{ installed: string[] }>("install_to_game", opts),
 
-  // Song artwork
+  // Song artwork. It can be set before the song has charts; its first chart then uses it.
   getSongAssets: (base: string) => invoke<SongAssets>("get_song_assets", { base }),
   setSongAsset: (base: string, kind: "banner" | "background", source: string) =>
-    invoke<{ file: string; dir: string; isVideo: boolean }>("set_song_asset", { base, kind, source }),
+    invoke<{ file: string; isVideo: boolean }>("set_song_asset", { base, kind, source }),
   generateSongAsset: (opts: {
     jobId: string;
     base: string;

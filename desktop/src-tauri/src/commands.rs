@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
+use crate::artwork;
 use crate::diagnostics;
 use crate::engine::{self, Settings};
 
@@ -1890,10 +1891,9 @@ pub fn install_to_game(
 
     let mut installed = Vec::new();
     for b in targets {
-        let src = target_dir(&root, "stepforge").join(&b);
-        if !src.is_dir() {
+        let Some(src) = artwork::chart_dir(&root, &b) else {
             continue; // not charted for StepMania yet
-        }
+        };
         let pack_name = pack
             .clone()
             .or_else(|| assignments.get(&b).cloned())
@@ -1903,15 +1903,15 @@ pub fn install_to_game(
         installed.push(dest.to_string_lossy().to_string());
     }
     if installed.is_empty() {
-        return Err("no emitted StepMania folders for the selected song(s)".into());
+        return Err("There are no charts to install yet. Generate them first.".into());
     }
     Ok(json!({ "installed": installed }))
 }
 
 /* ------------------------------- song art -------------------------------- */
 
-/// Copy an image/video into the emitted song folder and point the simfile at it.
-/// `kind` is "banner" or "background"; background accepts video too.
+/// Set a song's banner or background, whether or not it has charts yet (see
+/// `artwork`). `kind` is "banner" or "background"; a background may be a video.
 #[tauri::command(async)]
 pub fn set_song_asset(
     app: AppHandle,
@@ -1920,59 +1920,18 @@ pub fn set_song_asset(
     source: String,
 ) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let dir = target_dir(&root, "stepforge").join(&base);
-    if !dir.is_dir() {
-        return Err("this song has no emitted StepMania folder yet — generate charts first".into());
-    }
-    let src = PathBuf::from(&source);
-    let ext = src
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("png")
-        .to_lowercase();
-    let is_video = matches!(
-        ext.as_str(),
-        "mp4" | "avi" | "mpg" | "mpeg" | "mov" | "webm"
-    );
-    if kind == "banner" && is_video {
-        return Err("banners must be images".into());
-    }
-    // Names the STEPFORGE serializer already recognises on its next run.
-    let file = match kind.as_str() {
-        "banner" => format!("{base}-banner.{ext}"),
-        "background" => format!("{base}-bg.{ext}"),
-        _ => return Err("kind must be 'banner' or 'background'".into()),
-    };
-    std::fs::copy(&src, dir.join(&file)).map_err(|e| format!("copy failed: {e}"))?;
-
-    let tag = if kind == "banner" {
-        "BANNER"
-    } else {
-        "BACKGROUND"
-    };
-    for sf in crate::library::simfiles_in(&dir) {
-        crate::library::set_simfile_tag(&sf, tag, &file)?;
-    }
-    Ok(json!({ "file": file, "dir": dir.to_string_lossy(), "isVideo": is_video }))
+    let file = artwork::set(&root, &base, artwork::Kind::parse(&kind)?, Path::new(&source))?;
+    Ok(json!({ "file": file.to_string_lossy(), "isVideo": artwork::is_video(&file) }))
 }
 
 /// Current artwork for a song, if any.
 #[tauri::command(async)]
 pub fn get_song_assets(app: AppHandle, base: String) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let dir = target_dir(&root, "stepforge").join(&base);
-    let find = |prefix: String| -> Option<String> {
-        std::fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
-            let p = e.path();
-            let name = p.file_name()?.to_str()?.to_string();
-            name.starts_with(&prefix)
-                .then(|| p.to_string_lossy().to_string())
-        })
-    };
+    let find = |kind| artwork::find(&root, &base, kind).map(|p| p.to_string_lossy().to_string());
     Ok(json!({
-        "dir": dir.is_dir().then(|| dir.to_string_lossy().to_string()),
-        "banner": find(format!("{base}-banner.")),
-        "background": find(format!("{base}-bg.")),
+        "banner": find(artwork::Kind::Banner),
+        "background": find(artwork::Kind::Background),
     }))
 }
 

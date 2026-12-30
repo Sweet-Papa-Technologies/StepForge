@@ -11,7 +11,7 @@ import { onBeforeUnmount, ref, watch, type Ref } from "vue";
  * So on Linux the file is fetched and handed to the element as a `blob:`
  * address, which WebKitGTK does play.
  */
-const NEEDS_BLOB = /\bLinux\b/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+export const MEDIA_NEEDS_BLOB = /\bLinux\b/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
 /** How long a replaced blob address stays valid, so an element still playing
  *  from it is not cut off before it has switched to the new one. */
@@ -31,7 +31,7 @@ export function useMediaSrc(
   rev: () => number | undefined = () => undefined,
 ): Ref<string> {
   const url = ref("");
-  if (!NEEDS_BLOB) {
+  if (!MEDIA_NEEDS_BLOB) {
     watch([path, rev], ([p, r]) => (url.value = p ? assetUrl(p, r) : ""), { immediate: true });
     return url;
   }

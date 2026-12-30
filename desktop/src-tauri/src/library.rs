@@ -188,6 +188,13 @@ pub fn set_simfile_tag(path: &Path, tag: &str, value: &str) -> Result<(), String
     std::fs::write(path, out).map_err(|e| e.to_string())
 }
 
+/// A `#TAG`'s value in a simfile, as it is written there. None when it has none.
+pub fn simfile_tag(path: &Path, tag: &str) -> Option<String> {
+    let src = std::fs::read_to_string(path).ok()?;
+    let rest = src.split_once(&format!("#{tag}:"))?.1;
+    Some(rest[..value_end(rest)?].trim().to_string()).filter(|v| !v.is_empty())
+}
+
 /// Where a tag's value stops: the first `;` that is not escaped.
 fn value_end(rest: &str) -> Option<usize> {
     let mut escaped = false;
@@ -215,21 +222,27 @@ pub fn escape_value(s: &str) -> String {
     out
 }
 
-/// Write a song's title and artist into the simfiles of its emitted folder.
+/// Write tags (values already escaped) into the simfiles of an emitted folder.
 ///
 /// The Polisher keeps copies of them in `polisher/`, and tells a chart edited by
 /// hand from its own by comparing the two, so all of them change together.
 /// Returns how many files in `dir` itself were changed.
-pub fn set_song_names(dir: &Path, title: &str, artist: &str) -> Result<usize, String> {
+pub fn set_tags(dir: &Path, tags: &[(&str, &str)]) -> Result<usize, String> {
     let mut n = 0;
     for sub in ["", "polisher", "polisher/base"] {
         for f in simfiles_in(&dir.join(sub)) {
-            set_simfile_tag(&f, "TITLE", &escape_value(title))?;
-            set_simfile_tag(&f, "ARTIST", &escape_value(artist))?;
+            for (tag, value) in tags {
+                set_simfile_tag(&f, tag, value)?;
+            }
             n += usize::from(sub.is_empty());
         }
     }
     Ok(n)
+}
+
+/// Write a song's title and artist into its charts (see `set_tags`).
+pub fn set_song_names(dir: &Path, title: &str, artist: &str) -> Result<usize, String> {
+    set_tags(dir, &[("TITLE", &escape_value(title)), ("ARTIST", &escape_value(artist))])
 }
 
 /// Was this folder's chart made by StepForge? (Its simfiles say so.) Asked

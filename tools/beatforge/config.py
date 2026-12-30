@@ -914,6 +914,9 @@ TRACK_META = {
 # Titles and artists the user gave, saved by the desktop app. Kept with the
 # user's data (build/), because an update replaces this file.
 SONG_META_PATH = REPO_ROOT / "build" / "song_meta.json"
+# Artwork picked in the desktop app for songs that have no chart yet, one folder
+# per song. Moved into the song folder with its first chart.
+ARTWORK_DIR = REPO_ROOT / "build" / "artwork"
 
 
 def track_meta(track_id: str) -> tuple:

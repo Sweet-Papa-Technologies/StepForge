@@ -7,7 +7,6 @@ import { api } from "../lib/api";
 import { fmtBpm, fmtDuration, fmtSize } from "../lib/format";
 import { optionsJson } from "../lib/decodeOptions";
 import { chartModelOf, polishProfileLabel, polishRequest } from "../lib/polish";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEngine } from "../stores/engine";
 import { useSettings } from "../stores/settings";
 import { useNeural } from "../stores/neural";
@@ -15,6 +14,7 @@ import { useBatch } from "../stores/batch";
 import type { Analysis, ChartEngine, PackInfo, SongAssets, Track } from "../lib/types";
 import { chosenDifficulties } from "../lib/difficulties";
 import DifficultyPicker from "../components/DifficultyPicker.vue";
+import ArtworkBox from "../components/ArtworkBox.vue";
 import PackCombobox from "../components/PackCombobox.vue";
 import DropZone from "../components/DropZone.vue";
 import ImportSongs from "../components/ImportSongs.vue";
@@ -206,14 +206,11 @@ const artJobRunning = computed(() => !!artJobId.value && !!engine.job(artJobId.v
 // service, so the generator is not offered (picking your own images still is).
 const canGenerateArt = computed(() => false);
 
-/** Cache-bust so a regenerated file doesn't show the stale image. */
-const assetVersion = ref(0);
-function assetUrl(kind: "banner" | "background"): string | null {
-  const p = kind === "banner" ? assets.value?.banner : assets.value?.background;
-  if (!p) return null;
-  if (/\.(mp4|mov|webm|avi|mpe?g)$/i.test(p)) return null; // video: no thumbnail
-  return `${convertFileSrc(p)}?v=${assetVersion.value}`;
-}
+/** Cache-bust so a replaced file doesn't show the stale image. From the clock:
+ *  counting from 0 would repeat the numbers of the last visit to this screen. */
+const assetVersion = ref(Date.now());
+/** ITGmania reads PNG, JPG, GIF and BMP images; a WebP one shows only here. */
+const webpArt = computed(() => [assets.value?.banner, assets.value?.background].some((p) => /\.webp$/i.test(p ?? "")));
 
 async function loadSongManager(base: string | null) {
   if (!settings.loaded) await settings.load();
@@ -402,14 +399,17 @@ async function pickAsset(kind: "banner" | "background") {
   const exts =
     kind === "banner"
       ? ["png", "jpg", "jpeg", "webp"]
-      : ["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "avi", "mpg"];
+      : ["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "avi", "mpg", "mpeg"];
   const f = await open({ multiple: false, filters: [{ name: "Artwork", extensions: exts }] });
   if (!f) return;
   try {
     await api.setSongAsset(t.base, kind, f as string);
     assets.value = await api.getSongAssets(t.base);
     assetVersion.value++;
-    notice.value = `${kind} set`;
+    const what = kind === "banner" ? "Banner" : "Background";
+    notice.value = t.targets.includes("stepforge")
+      ? `${what} set. Install the song to use it in your game.`
+      : `${what} set. The song’s charts will use it.`;
   } catch (e) {
     lib.error = String(e);
   }
@@ -781,23 +781,23 @@ async function saveMeta() {
             <div v-else class="mb-3"></div>
           </div>
 
-          <div v-if="lib.selected.targets.includes('stepforge')">
-            <!-- Artwork -->
-            <label class="block text-[11px] text-on-surface-variant mb-1">Artwork</label>
-            <div class="grid grid-cols-2 gap-2 mb-2">
-              <div v-for="k in (['banner', 'background'] as const)" :key="k" class="min-w-0">
-                <div class="h-14 rounded border border-outline-variant bg-surface-container-lowest overflow-hidden flex items-center justify-center">
-                  <img v-if="assetUrl(k)" :src="assetUrl(k)!" class="w-full h-full object-cover" :alt="k" />
-                  <span v-else class="material-symbols-outlined text-on-surface-variant/50 text-[18px]">image</span>
-                </div>
-                <button
-                  class="w-full mt-1 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[10px] font-label-mono capitalize"
-                  @click="pickAsset(k)"
-                >
-                  {{ k }}…
-                </button>
-              </div>
+          <div>
+            <!-- Artwork: kept as soon as it is picked, also before the song has charts -->
+            <span class="block text-[11px] text-on-surface-variant mb-1">Artwork</span>
+            <div class="grid grid-cols-2 gap-2 mb-1">
+              <ArtworkBox
+                v-for="k in (['banner', 'background'] as const)"
+                :key="k"
+                :kind="k"
+                :path="assets?.[k] ?? null"
+                :version="assetVersion"
+                @pick="pickAsset(k)"
+              />
             </div>
+            <p v-if="webpArt" class="text-[10px] text-tertiary-fixed-dim mb-1">
+              ITGmania does not show WebP images. Pick a PNG or JPG to see it in the game.
+            </p>
+            <p class="text-[10px] text-on-surface-variant mb-3">Saved as soon as you pick it. The background can be a video.</p>
 
             <!-- AI generation (Gemini/Vertex only) -->
             <div v-if="canGenerateArt" class="mb-3">
@@ -830,7 +830,7 @@ async function saveMeta() {
               </p>
             </div>
 
-            <div class="flex gap-2">
+            <div v-if="lib.selected.targets.includes('stepforge')" class="flex gap-2">
               <button
                 class="flex-1 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[12px] font-label-mono flex items-center justify-center gap-2 disabled:opacity-40"
                 :disabled="installing"

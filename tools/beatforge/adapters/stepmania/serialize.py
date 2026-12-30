@@ -10,6 +10,7 @@ import simfile
 from simfile.sm import SMChart, SMSimfile
 from simfile.ssc import SSCChart, SSCSimfile
 
+from ... import config
 from .grammar import BUDGETS
 from .quantize import to_simfile_notes
 from .timing import has_tempo_map, timing_of
@@ -19,6 +20,55 @@ from .timing import has_tempo_map, timing_of
 #: Song and chart credit (the "step artist" ITGmania shows). It says what made
 #: the chart, so a chart shared without its context still discloses that.
 CHART_CREDIT = "StepForge (AI-generated)"
+
+#: Artwork the desktop app takes (its `artwork.rs` has the same two lists).
+IMAGE_EXTS = ("png", "jpg", "jpeg", "webp")
+VIDEO_EXTS = ("mp4", "mov", "webm", "avi", "mpg", "mpeg")
+
+
+def _artwork(folder: Path, stem: str) -> list:
+    """Every image or video in `folder` called `stem`, whatever its format."""
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.stem == stem
+                  and p.suffix[1:].lower() in IMAGE_EXTS + VIDEO_EXTS)
+
+
+def adopt_artwork(base: str, out_dir: Path) -> None:
+    """Move artwork picked before the song had a chart in beside the chart, in
+    place of any that is there: it was picked later."""
+    waiting = config.ARTWORK_DIR / base
+    for stem in (f"{base}-banner", f"{base}-bg"):
+        new = _artwork(waiting, stem)
+        if not new:
+            continue
+        for old in _artwork(out_dir, stem):
+            old.unlink()
+        for p in new:
+            shutil.move(str(p), str(out_dir / p.name))
+    try:
+        waiting.rmdir()             # only when it is empty
+    except OSError:
+        pass
+
+
+def _pick(out_dir: Path, base: str, stems: tuple, tag: str) -> str | None:
+    """The artwork to name in the chart. Up to beta 13 the app left a replaced
+    file beside the new one: of several, the one the chart being replaced names,
+    else the newest."""
+    found = next((f for f in (_artwork(out_dir, s) for s in stems) if f), [])
+    if len(found) > 1:
+        for chart in (out_dir / f"{base}.ssc", out_dir / f"{base}.sm"):
+            try:
+                with open(chart, encoding="utf-8") as fh:
+                    named = getattr(simfile.load(fh), tag)
+            except Exception:       # noqa: BLE001 — no chart yet, or not a readable one
+                continue
+            if any(p.name == named for p in found):
+                return named
+        found.sort(key=lambda p: p.stat().st_mtime)
+    return found[-1].name if found else None
+
 
 def _sample_start(analysis: dict) -> float:
     bpm, offset = analysis["bpm"], analysis["offset"]
@@ -93,11 +143,9 @@ def write_song_folder(track_meta: dict, analysis: dict, charts_by_diff: dict,
                       subdiv: dict | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     base = Path(track_meta["music"]).stem
-    # pick up song art if present in the folder (assetforge-generated)
-    banner = next((p.name for p in (out_dir / f"{base}-banner.png",
-                                    out_dir / "banner.png") if p.exists()), None)
-    background = next((p.name for p in (out_dir / f"{base}-bg.png",
-                                       out_dir / "background.png") if p.exists()), None)
+    adopt_artwork(base, out_dir)
+    banner = _pick(out_dir, base, (f"{base}-banner", "banner"), "banner")
+    background = _pick(out_dir, base, (f"{base}-bg", "background"), "background")
     written = {}
     for fmt in formats:
         sf = build_simfile(track_meta, analysis, charts_by_diff, ssc=(fmt == "ssc"),
