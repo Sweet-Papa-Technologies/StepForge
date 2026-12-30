@@ -2,12 +2,13 @@
 import { computed, ref } from "vue";
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
+import { AUDIO_EXTS, fileName, isAudio, isImage, isVideo } from "../lib/fileDrop";
 import { useLibrary } from "../stores/library";
 import type { SongSuggestion } from "../lib/types";
 import ModalDialog from "./ModalDialog.vue";
 import Spinner from "./Spinner.vue";
 
-/** Import audio files: pick them, check what each song is called, import.
+/** Import audio files: pick or drop them, check what each song is called, import.
  *  The names go into the charts, so this is what the game will show. */
 const lib = useLibrary();
 const emit = defineEmits<{ imported: [count: number] }>();
@@ -16,6 +17,8 @@ interface Row extends SongSuggestion {
   error?: string;
 }
 const rows = ref<Row[]>([]);
+/** Names of files that were dropped with the songs and are not audio. */
+const skipped = ref<string[]>([]);
 const shown = ref(false);
 const reading = ref(false);
 /** Index of the file being imported, or null. */
@@ -23,7 +26,6 @@ const at = ref<number | null>(null);
 const busy = computed(() => reading.value || at.value !== null);
 const ready = computed(() => rows.value.length > 0 && rows.value.every((r) => r.title.trim()));
 
-const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 /** Why importing this row would replace a song, if it would. */
 function replaces(r: Row, i: number): string | null {
   if (rows.value.some((o, j) => j < i && o.base === r.base))
@@ -34,25 +36,45 @@ function replaces(r: Row, i: number): string | null {
 
 async function pick() {
   if (busy.value || shown.value) return;
-  const selected = await pickFiles({
-    multiple: true,
-    filters: [{ name: "Audio", extensions: ["ogg", "wav", "mp3", "flac", "m4a", "aac"] }],
-  });
-  if (!selected) return;
-  const paths = Array.isArray(selected) ? selected : [selected];
-  if (!paths.length) return;
-  lib.error = null;
-  reading.value = true;
-  try {
-    rows.value = await api.suggestSongNames(paths);
-    reading.value = false; // the fields are disabled while busy, and cannot take focus
-    shown.value = true;
-  } catch (e) {
-    lib.error = String(e);
-  } finally {
-    reading.value = false;
-  }
+  const selected = await pickFiles({ multiple: true, filters: [{ name: "Audio", extensions: AUDIO_EXTS }] });
+  if (selected) await add(Array.isArray(selected) ? selected : [selected]);
 }
+
+/** Files that arrived while the dialog was busy. */
+let waiting: string[] = [];
+
+/** Put files in the dialog, after any that are in it. Those that are not audio
+ *  are named there instead, or on the screen when there is nothing to import. */
+async function add(paths: string[]) {
+  if (busy.value) {
+    waiting.push(...paths);
+    return;
+  }
+  const listed = new Set(rows.value.map((r) => r.path));
+  const audio = [...new Set(paths)].filter((p) => isAudio(p) && !listed.has(p));
+  const other = [...new Set(paths)].filter((p) => !isAudio(p)).map(fileName);
+  lib.error = null;
+  if (audio.length) {
+    reading.value = true;
+    try {
+      rows.value.push(...(await api.suggestSongNames(audio)));
+    } catch (e) {
+      lib.error = String(e);
+    } finally {
+      reading.value = false; // before the dialog shows: disabled fields cannot take the focus
+    }
+  }
+  shown.value = rows.value.length > 0;
+  if (shown.value) skipped.value = [...new Set([...skipped.value, ...other])];
+  else if (other.length && !lib.error) lib.error = notAudio(other);
+  await addWaiting();
+}
+async function addWaiting() {
+  if (waiting.length) await add(waiting.splice(0));
+}
+const notAudio = (names: string[]) =>
+  `Not imported: ${names.join(", ")}. StepForge imports ${AUDIO_EXTS.join(", ")} files.` +
+  (names.some((n) => isImage(n) || isVideo(n)) ? " To use a picture or video as artwork, drop it on the Banner or Background box." : "");
 
 /** A file that fails stays in the list with the reason; the rest still import. */
 async function run() {
@@ -72,15 +94,17 @@ async function run() {
   rows.value = failed;
   if (!failed.length) close();
   if (done) emit("imported", done);
+  await addWaiting();
 }
 
 function close() {
   if (busy.value) return;
   shown.value = false;
   rows.value = [];
+  skipped.value = [];
 }
 
-defineExpose({ pick, busy });
+defineExpose({ pick, add, busy });
 </script>
 
 <template>
@@ -124,6 +148,8 @@ defineExpose({ pick, busy });
         <p v-else-if="at === null && replaces(r, i)" class="text-[11px] text-tertiary-fixed-dim mt-1">{{ replaces(r, i) }}</p>
       </div>
     </div>
+
+    <p v-if="skipped.length" class="mt-4 text-[11px] text-tertiary-fixed-dim break-words">{{ notAudio(skipped) }}</p>
 
     <template #footer>
       <span v-if="at !== null" class="mr-auto text-[12px] text-on-surface-variant">Importing {{ at + 1 }} of {{ rows.length }}…</span>

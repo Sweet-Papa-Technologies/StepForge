@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { computed, ref, watch } from "vue";
+import { fileName, isImage, isVideo as isVideoFile, type Drag } from "../lib/fileDrop";
 import { MEDIA_NEEDS_BLOB } from "../lib/mediaSrc";
 
 /** A song's banner or background: what is set, and a button to pick another. */
@@ -10,11 +11,20 @@ const props = defineProps<{
   path: string | null;
   /** Changes when the file was replaced under the same name. */
   version: number;
+  /** Files held over the window, wherever they are. */
+  drag?: Drag | null;
 }>();
 defineEmits<{ pick: [] }>();
 
-const name = computed(() => props.path?.split(/[\\/]/).pop() ?? "");
-const isVideo = computed(() => /\.(mp4|mov|webm|avi|mpe?g)$/i.test(name.value));
+const name = computed(() => fileName(props.path ?? ""));
+const isVideo = computed(() => isVideoFile(name.value));
+
+/** One picture, or for the background one video. */
+const fits = computed(() => {
+  const [file, more] = props.drag?.paths ?? [];
+  return !!file && !more && (isImage(file) || (props.kind === "background" && isVideoFile(file)));
+});
+const over = computed(() => props.drag?.over === props.kind);
 const src = computed(() => (props.path ? `${convertFileSrc(props.path)}?v=${props.version}` : ""));
 
 /** The web view cannot show it: a video format it does not play, or any video on
@@ -24,9 +34,13 @@ watch(src, () => (noPreview.value = isVideo.value && MEDIA_NEEDS_BLOB), { immedi
 </script>
 
 <template>
-  <div class="min-w-0">
+  <div class="min-w-0" :data-drop="kind">
     <div
-      class="relative h-14 rounded border border-outline-variant bg-surface-container-lowest overflow-hidden flex items-center justify-center"
+      class="relative h-14 rounded border bg-surface-container-lowest overflow-hidden flex items-center justify-center"
+      :class="[
+        drag && fits ? 'border-dashed border-secondary' : 'border-outline-variant',
+        over ? (fits ? 'ring-2 ring-secondary' : 'ring-2 ring-error') : '',
+      ]"
       :title="path ?? undefined"
     >
       <span v-if="!path" class="material-symbols-outlined text-on-surface-variant/50 text-[18px]">image</span>

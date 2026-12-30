@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** Files can be dropped anywhere on the Library; this is where it says so. */
 defineProps<{ disabled?: boolean; busy?: boolean }>();
 defineEmits<{ (e: "pick"): void }>();
 </script>
@@ -16,7 +17,7 @@ defineEmits<{ (e: "pick"): void }>();
       </span>
     </div>
     <p class="font-label-mono text-on-surface">
-      {{ busy ? "Transcoding to .ogg…" : disabled ? "ffmpeg required to import" : "Click to import audio" }}
+      {{ busy ? "Transcoding to .ogg…" : disabled ? "ffmpeg required to import" : "Drop songs here, or click to choose" }}
     </p>
     <p class="text-[11px] text-on-surface-variant mt-1">.ogg, .wav, .mp3, .flac (.m4a and others need ffmpeg) — converted to .ogg</p>
   </button>

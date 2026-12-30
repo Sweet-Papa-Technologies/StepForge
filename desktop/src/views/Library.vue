@@ -14,6 +14,7 @@ import { useBatch } from "../stores/batch";
 import type { Analysis, ChartEngine, PackInfo, SongAssets, Track } from "../lib/types";
 import { chosenDifficulties } from "../lib/difficulties";
 import DifficultyPicker from "../components/DifficultyPicker.vue";
+import { IMAGE_EXTS, isAudio, useFileDrop, VIDEO_EXTS } from "../lib/fileDrop";
 import ArtworkBox from "../components/ArtworkBox.vue";
 import PackCombobox from "../components/PackCombobox.vue";
 import SongDetails from "../components/SongDetails.vue";
@@ -163,6 +164,22 @@ const importSongs = async () => {
   if (await lib.leave()) void importer.value?.pick();
 };
 onBeforeRouteLeave(() => lib.leave());
+
+/** Files dropped on the window: artwork on its box, songs anywhere else. */
+const drag = useFileDrop(async (paths, target) => {
+  if (target === "banner" || target === "background") {
+    if (paths.length > 1) lib.error = `Drop one file at a time on the ${target}.`;
+    else await setAsset(target, paths[0]);
+  } else if (!lib.canImport) {
+    lib.error = "Songs cannot be imported until the charting engine is ready.";
+  } else if (await lib.leave()) {
+    await importer.value?.add(paths);
+  }
+});
+const songsHeld = computed(() => {
+  const d = drag.value;
+  return d && lib.canImport && !["banner", "background"].includes(d.over) ? d.paths.filter(isAudio).length : 0;
+});
 
 async function convert(t: Track) {
   if (!(await lib.leave())) return; // converting selects the song
@@ -367,17 +384,18 @@ async function startBatch() {
 }
 
 async function pickAsset(kind: "banner" | "background") {
+  const extensions = kind === "banner" ? IMAGE_EXTS : [...IMAGE_EXTS, ...VIDEO_EXTS];
+  const f = await open({ multiple: false, filters: [{ name: "Artwork", extensions }] });
+  if (f) await setAsset(kind, f as string);
+}
+async function setAsset(kind: "banner" | "background", file: string) {
   const t = lib.selected;
   if (!t) return;
-  const exts =
-    kind === "banner"
-      ? ["png", "jpg", "jpeg", "webp"]
-      : ["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "avi", "mpg", "mpeg"];
-  const f = await open({ multiple: false, filters: [{ name: "Artwork", extensions: exts }] });
-  if (!f) return;
+  lib.error = null;
   try {
-    await api.setSongAsset(t.base, kind, f as string);
-    assets.value = await api.getSongAssets(t.base);
+    await api.setSongAsset(t.base, kind, file);
+    const now = await api.getSongAssets(t.base);
+    if (lib.selectedBase === t.base) assets.value = now;
     assetVersion.value++;
     const what = kind === "banner" ? "Banner" : "Background";
     notice.value = t.targets.includes("stepforge")
@@ -556,7 +574,16 @@ async function install(pack?: string) {
 
     <EngineBanner />
 
-    <div class="flex-1 flex overflow-hidden">
+    <div class="relative flex-1 flex overflow-hidden">
+      <!-- Lets the pointer through: what is under it decides where a file lands -->
+      <div
+        v-if="songsHeld"
+        class="absolute inset-2 z-30 pointer-events-none rounded-xl border-2 border-dashed border-secondary bg-secondary/10 flex items-center justify-center"
+      >
+        <span class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-mono shadow-lg">
+          {{ songsHeld === 1 ? "Drop to import this song" : `Drop to import ${songsHeld} songs` }}
+        </span>
+      </div>
       <div class="flex-1 overflow-y-auto p-margin-desktop scrollbar-hide">
         <DropZone class="mb-6" :disabled="!lib.canImport" :busy="importer?.busy" @pick="importSongs" />
         <ImportSongs ref="importer" @imported="(n: number) => (notice = n === 1 ? 'Imported 1 song' : `Imported ${n} songs`)" />
@@ -706,13 +733,14 @@ async function install(pack?: string) {
                 :kind="k"
                 :path="assets?.[k] ?? null"
                 :version="assetVersion"
+                :drag="drag"
                 @pick="pickAsset(k)"
               />
             </div>
             <p v-if="webpArt" class="text-[10px] text-tertiary-fixed-dim mb-1">
               ITGmania does not show WebP images. Pick a PNG or JPG to see it in the game.
             </p>
-            <p class="text-[10px] text-on-surface-variant mb-3">Saved as soon as you pick it. The background can be a video.</p>
+            <p class="text-[10px] text-on-surface-variant mb-3">Pick a file or drop one on a box. It is saved at once. The background can be a video.</p>
 
             <!-- AI generation (Gemini/Vertex only) -->
             <div v-if="canGenerateArt" class="mb-3">
