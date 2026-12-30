@@ -1,3 +1,4 @@
+mod artwork;
 mod commands;
 mod diagnostics;
 mod engine;

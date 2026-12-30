@@ -290,7 +290,6 @@ export interface PackInfo {
 }
 
 export interface SongAssets {
-  dir: string | null;
   banner: string | null;
   background: string | null;
 }
