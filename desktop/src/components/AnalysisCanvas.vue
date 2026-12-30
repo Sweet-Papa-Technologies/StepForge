@@ -295,9 +295,9 @@ onBeforeUnmount(() => {
     </div>
     <div
       v-else-if="!analysis"
-      class="absolute bottom-2 left-0 right-0 text-center font-label-mono text-[11px] text-on-surface-variant"
+      class="absolute bottom-1 left-1/2 -translate-x-1/2 w-max max-w-[95%] rounded px-2 py-0.5 bg-surface-container-lowest/90 text-center text-[11px] text-on-surface-variant"
     >
-      Not analyzed yet. Generating charts analyzes the song first (tempo, beat grid, onsets).
+      Not analyzed yet. Generating does that first.
     </div>
   </div>
 </template>

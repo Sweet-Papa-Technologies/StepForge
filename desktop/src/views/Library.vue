@@ -119,6 +119,7 @@ async function trackMenu({ event, track }: { event: MouseEvent; track: Track }) 
 }
 
 const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+const tickHint = `Tick songs to generate or delete several at once. Shift-click ticks a range, ${isMac ? "⌘" : "Ctrl+"}A all.`;
 const lib = useLibrary();
 const engine = useEngine();
 const settings = useSettings();
@@ -716,10 +717,10 @@ async function install(pack?: string) {
         <template v-else-if="lib.tracks.length">
           <!-- Selection toolbar: tick songs (or all of them) to chart in bulk -->
           <div
-            class="sticky top-0 z-10 -mx-2 mb-4 px-3 py-2 rounded-xl flex flex-wrap items-center gap-3 text-[12px] transition-colors"
-            :class="checked.size ? 'bg-surface-container-high border border-secondary-container/40' : 'bg-surface/90 backdrop-blur border border-transparent'"
+            class="sticky -top-margin-desktop z-20 -mx-2 mb-4 px-3 py-2 rounded-xl flex items-center gap-3 text-[12px] transition-colors"
+            :class="checked.size ? 'bg-surface-container-high border border-secondary-container/40' : 'bg-surface border border-transparent'"
           >
-            <label class="flex items-center gap-2 cursor-pointer select-none text-on-surface">
+            <label class="shrink-0 flex items-center gap-2 cursor-pointer select-none text-on-surface">
               <input
                 type="checkbox"
                 class="w-4 h-4 accent-[#00eefc] cursor-pointer"
@@ -730,30 +731,29 @@ async function install(pack?: string) {
               />
               {{ allChecked ? "Deselect all" : "Select all" }}
             </label>
-            <span v-if="checked.size" class="font-label-mono text-on-surface-variant">
+            <span v-if="checked.size" class="shrink-0 font-label-mono text-on-surface-variant">
               {{ checked.size }} selected
               <button class="ml-2 underline hover:text-on-surface" @click="clearChecked">Clear</button>
             </span>
-            <span v-else class="text-on-surface-variant">Tick songs to generate or delete several at once (Shift-click for a range, {{ isMac ? "⌘" : "Ctrl+" }}A for all).</span>
+            <span v-else class="flex-1 min-w-0 truncate text-on-surface-variant" :title="tickHint">{{ tickHint }}</span>
             <button
               v-if="checked.size"
-              class="ml-auto px-4 py-1.5 rounded-full font-label-mono border border-outline-variant text-on-surface hover:border-error hover:text-error transition-colors flex items-center gap-2 disabled:opacity-40"
+              class="shrink-0 ml-auto px-4 py-1.5 rounded-full font-label-mono border border-outline-variant text-on-surface hover:border-error hover:text-error transition-colors flex items-center gap-2 disabled:opacity-40"
               :disabled="!!heldBy(checkedTracks)"
               :title="heldBy(checkedTracks) || 'Delete the selected songs from your library'"
               @click="askDelete(checkedTracks)"
             >
               <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
-              Delete {{ checked.size }} selected
+              Delete
             </button>
             <button
-              :class="checked.size ? '' : 'ml-auto'"
-              class="bg-primary-container text-on-primary-container px-4 py-1.5 rounded-full font-label-mono hover:bg-primary hover:text-on-primary transition-colors flex items-center gap-2 disabled:opacity-40"
+              class="shrink-0 bg-primary-container text-on-primary-container px-4 py-1.5 rounded-full font-label-mono hover:bg-primary hover:text-on-primary transition-colors flex items-center gap-2 disabled:opacity-40"
               :disabled="!checked.size || batch.running"
               :title="batch.running ? 'A bulk run is already going' : 'Generate charts for the selected songs'"
               @click="openBatch"
             >
               <span class="material-symbols-outlined text-[16px]">auto_awesome</span>
-              Generate {{ checked.size ? `${checked.size} selected` : "selected" }}
+              {{ checked.size ? "Generate" : "Generate selected" }}
             </button>
           </div>
 
