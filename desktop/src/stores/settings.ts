@@ -60,13 +60,15 @@ const DEFAULTS: Settings = {
   polishProfile: "sm_casual",
   polishBackend: "dsp",
   lastPack: "",
+  // Empty = never picked: the target's defaults (lib/difficulties).
+  difficulties: [],
 };
 
 /** A fresh copy — DEFAULTS holds an array (openaiHeaders) and an object
  *  (neuralStyle), so a shallow spread would share them between every reset and
  *  the edits would leak backwards. */
 function defaults(): Settings {
-  return { ...DEFAULTS, openaiHeaders: [], neuralStyle: {}, neuralUserPresets: {}, neuralOptions: {} };
+  return { ...DEFAULTS, openaiHeaders: [], neuralStyle: {}, neuralUserPresets: {}, neuralOptions: {}, difficulties: [] };
 }
 
 /** Saved presets, keeping only well-formed ones. */
@@ -125,6 +127,7 @@ export const useSettings = defineStore("settings", {
         s.polishProfile = polishProfile(s.polishProfile);
         s.polishBackend = polishBackend(s.polishBackend);
         if (typeof s.lastPack !== "string") s.lastPack = "";
+        if (!Array.isArray(s.difficulties)) s.difficulties = [];
         // Rust sends null for "never set", which is the default: ON.
         s.checkForUpdates = s.checkForUpdates !== false;
         if (typeof s.dismissedUpdateVersion !== "string") s.dismissedUpdateVersion = "";

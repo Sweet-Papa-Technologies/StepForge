@@ -29,8 +29,8 @@ export const useBatch = defineStore("batch", {
     cancel() {
       this.cancelled = true;
     },
-    /** Chart `tracks` one after another with a LOCAL engine, all difficulties,
-     *  and — when `pack` is given — file each under it and copy it into the
+    /** Chart `tracks` one after another with a LOCAL engine, each at
+     *  `difficulties`, and — when `pack` is given — file each under it and copy it into the
      *  game. Sequential on purpose: runs for one workspace share its cache. */
     async start(opts: {
       tracks: Track[];

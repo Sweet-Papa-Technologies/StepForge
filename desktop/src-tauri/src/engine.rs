@@ -185,6 +185,22 @@ pub struct Settings {
     /// The pack name last filed under in the Library, offered again for the
     /// next song and used by a batch run.
     pub last_pack: String,
+    /// The difficulties selected on the Generate screen and for a bulk run.
+    /// Empty = never picked, or none that is valid: the defaults. Only the
+    /// frontend reads it, and names the difficulties in each request.
+    #[serde(deserialize_with = "lenient_strings")]
+    pub difficulties: Vec<String>,
+}
+
+/// Read a list of strings without letting a malformed one blank the file (see
+/// `lenient_style_map`): what is not a string is dropped.
+fn lenient_strings<'de, D>(d: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Value::deserialize(d)?;
+    let items = v.as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(items.iter().filter_map(|x| x.as_str().map(String::from)).collect())
 }
 
 /// Read a map of JSON objects without letting a malformed one blank the file
@@ -1481,6 +1497,25 @@ mod tests {
             serde_json::from_value(json!({"neuralUserPresets": [], "pythonPath": "py"})).unwrap();
         assert!(odd.neural_user_presets.is_empty());
         assert_eq!(odd.python_path, "py");
+    }
+
+    #[test]
+    fn the_difficulty_selection_round_trips_and_a_beta_13_file_still_loads() {
+        use serde_json::json;
+        let from_ui: Settings = serde_json::from_value(json!({"difficulties": ["easy", "hard"]})).unwrap();
+        assert_eq!(from_ui.difficulties, ["easy", "hard"]);
+        assert_eq!(serde_json::to_value(&from_ui).unwrap()["difficulties"], json!(["easy", "hard"]));
+
+        let beta_13: Settings =
+            serde_json::from_value(json!({"chartModel": "flow-v1.9", "lastPack": "Mix"})).unwrap();
+        assert!(beta_13.difficulties.is_empty());
+        assert_eq!(beta_13.last_pack, "Mix");
+
+        for odd in [json!(null), json!("hard"), json!({"hard": true}), json!([1, null])] {
+            let s: Settings =
+                serde_json::from_value(json!({"difficulties": odd, "lastPack": "Mix"})).unwrap();
+            assert!(s.difficulties.is_empty() && s.last_pack == "Mix");
+        }
     }
 
     /// The model and polish choices are saved under the keys the Generate
