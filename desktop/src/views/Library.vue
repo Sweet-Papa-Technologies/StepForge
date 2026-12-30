@@ -165,6 +165,7 @@ const importSongs = async () => {
 onBeforeRouteLeave(() => lib.leave());
 
 async function convert(t: Track) {
+  if (!(await lib.leave())) return; // converting selects the song
   converting.value = t.base;
   lib.error = null;
   try {
