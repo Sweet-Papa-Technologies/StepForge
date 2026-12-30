@@ -6,7 +6,15 @@ import { fmtDuration } from "../lib/format";
 import StatusBadge from "./StatusBadge.vue";
 import Waveform from "./Waveform.vue";
 
-const props = defineProps<{ track: Track; selected: boolean; checked?: boolean; busy?: boolean }>();
+const props = defineProps<{
+  track: Track;
+  selected: boolean;
+  checked?: boolean;
+  busy?: boolean;
+  /** One line in a list instead of a card. */
+  compact?: boolean;
+  pack?: string;
+}>();
 const emit = defineEmits<{
   (e: "select", base: string): void;
   /** Tick/untick for bulk generation; `range` = shift-click from the last tick. */
@@ -55,6 +63,43 @@ function onCardClick(e: MouseEvent) {
 
 <template>
   <div
+    v-if="compact"
+    class="rounded px-3 py-1.5 flex items-center gap-3 cursor-pointer text-[12px] text-on-surface-variant border"
+    :class="[
+      selected ? 'bg-surface-container-high border-primary' : 'bg-surface-container border-transparent hover:border-outline',
+      checked ? 'ring-1 ring-secondary-container/70' : '',
+    ]"
+    @click="onCardClick"
+    @dblclick="open"
+    @contextmenu="emit('menu', { event: $event, track })"
+  >
+    <input
+      type="checkbox"
+      class="w-4 h-4 accent-[#00eefc] cursor-pointer shrink-0"
+      :checked="checked"
+      :disabled="!track.isOgg"
+      :aria-label="`Select ${track.title}`"
+      :title="track.isOgg ? 'Select for bulk generation (Shift-click a range)' : 'Convert to .ogg before charting'"
+      @click.stop="emit('check', { base: track.base, range: ($event as MouseEvent).shiftKey })"
+    />
+    <h3 class="flex-[3] min-w-0 truncate text-[13px] text-on-surface" :title="track.title">{{ track.title }}</h3>
+    <span class="flex-[2] min-w-0 truncate" :title="track.artist">{{ track.artist || "—" }}</span>
+    <span class="flex-[2] min-w-0 truncate hidden lg:block" :title="pack">{{ pack || "No pack" }}</span>
+    <span class="w-12 shrink-0 text-right font-label-mono" title="BPM">{{ track.bpm ? track.bpm.toFixed(0) : "—" }}</span>
+    <span class="w-12 shrink-0 text-right font-label-mono" title="Length">{{ fmtDuration(track.durationSec) }}</span>
+    <span class="w-24 shrink-0 flex justify-end"><StatusBadge :status="track.status" /></span>
+    <button
+      class="shrink-0 w-8 h-7 rounded border border-outline-variant text-on-surface hover:bg-surface-bright flex items-center justify-center disabled:opacity-50"
+      :disabled="busy"
+      :title="primary.label"
+      :aria-label="`${primary.label}: ${track.title}`"
+      @click.stop="go"
+    >
+      <span class="material-symbols-outlined text-[16px]" :class="{ spinner: busy }">{{ busy ? "progress_activity" : primary.icon }}</span>
+    </button>
+  </div>
+  <div
+    v-else
     class="rounded-xl overflow-hidden relative flex flex-col cursor-pointer transition-transform hover:-translate-y-1"
     :class="[
       selected

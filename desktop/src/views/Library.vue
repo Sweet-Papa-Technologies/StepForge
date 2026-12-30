@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useLibrary } from "../stores/library";
@@ -15,6 +15,7 @@ import type { Analysis, ChartEngine, PackInfo, SongAssets, Track } from "../lib/
 import { chosenDifficulties } from "../lib/difficulties";
 import DifficultyPicker from "../components/DifficultyPicker.vue";
 import { IMAGE_EXTS, isAudio, useFileDrop, VIDEO_EXTS } from "../lib/fileDrop";
+import { loadView, matches, saveView, SORTS, sorted, type Filter } from "../lib/libraryView";
 import ArtworkBox from "../components/ArtworkBox.vue";
 import PackCombobox from "../components/PackCombobox.vue";
 import SongDetails from "../components/SongDetails.vue";
@@ -150,13 +151,34 @@ watch(
 
 onBeforeUnmount(() => window.clearTimeout(inspectorTimer));
 
+// Declared here: the first watcher above fills it at once.
+const packInfo = ref<PackInfo | null>(null);
+
+const view = reactive(loadView());
+watch(view, saveView);
+const picked = ref<Filter>("");
+/** Packs with songs in the library, to filter by. */
+const packsHere = computed(() =>
+  [...new Set(lib.tracks.map((t) => packOf(t.base)).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+);
+/** The filter, unless its pack has no songs any more. */
+const filter = computed<Filter>({
+  get: () => (picked.value.length > 5 && picked.value.startsWith("pack:") && !packsHere.value.includes(picked.value.slice(5)) ? "" : picked.value),
+  set: (f) => (picked.value = f),
+});
+const count = (f: Filter) => lib.tracks.filter((t) => matches(t, f, packOf(t.base))).length;
+
+/** The songs on screen: filtered, searched and sorted. */
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase();
-  if (!q) return lib.tracks;
-  return lib.tracks.filter(
-    (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q) || t.base.includes(q),
-  );
+  const hit = (t: Track) =>
+    !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q) || t.base.includes(q);
+  return sorted(lib.tracks.filter((t) => hit(t) && matches(t, filter.value, packOf(t.base))), view.sort, packOf);
 });
+function showAll() {
+  query.value = "";
+  picked.value = "";
+}
 
 const importer = ref<InstanceType<typeof ImportSongs> | null>(null);
 /** Importing selects the new song, so the one that is open is left first. */
@@ -196,7 +218,6 @@ async function convert(t: Track) {
 }
 
 /* ---------------- song manager: packs, artwork, game install -------------- */
-const packInfo = ref<PackInfo | null>(null);
 const assets = ref<SongAssets | null>(null);
 const installing = ref(false);
 const artPrompt = ref("");
@@ -600,7 +621,47 @@ async function install(pack?: string) {
           <Spinner :size="18" /> Loading library…
         </div>
 
-        <div v-else-if="!filtered.length" class="text-on-surface-variant font-body-md py-16 text-center">
+        <div v-if="lib.tracks.length" class="mb-3 flex flex-wrap items-center gap-3 text-[12px] text-on-surface-variant">
+          <label class="flex items-center gap-2">
+            Show
+            <select v-model="filter" class="bg-surface-container-lowest border border-outline-variant rounded p-1.5 text-on-surface max-w-56">
+              <option value="">All songs ({{ lib.tracks.length }})</option>
+              <option value="new">Not generated yet ({{ count("new") }})</option>
+              <option value="convert">Needs converting ({{ count("convert") }})</option>
+              <optgroup v-if="packsHere.length" label="Pack">
+                <option v-for="p in packsHere" :key="p" :value="`pack:${p}`">{{ p }} ({{ count(`pack:${p}`) }})</option>
+                <option value="pack:">No pack ({{ count("pack:") }})</option>
+              </optgroup>
+            </select>
+          </label>
+          <label class="flex items-center gap-2">
+            Sort by
+            <select v-model="view.sort" class="bg-surface-container-lowest border border-outline-variant rounded p-1.5 text-on-surface">
+              <option v-for="s in SORTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+            </select>
+          </label>
+          <div class="ml-auto flex rounded border border-outline-variant overflow-hidden" role="group" aria-label="Layout">
+            <button
+              v-for="l in ([{ compact: false, icon: 'grid_view', label: 'Cards' }, { compact: true, icon: 'view_list', label: 'Compact list' }] as const)"
+              :key="l.icon"
+              type="button"
+              class="px-2 py-1 flex items-center hover:bg-surface-variant"
+              :class="view.compact === l.compact ? 'bg-surface-variant text-on-surface' : ''"
+              :aria-pressed="view.compact === l.compact"
+              :aria-label="l.label"
+              :title="l.label"
+              @click="view.compact = l.compact"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">{{ l.icon }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="lib.tracks.length && !filtered.length" class="text-on-surface-variant font-body-md py-16 text-center">
+          <p class="mb-2">No songs match.</p>
+          <button class="text-secondary-container hover:underline text-[13px]" @click="showAll">Show all songs</button>
+        </div>
+        <div v-else-if="!lib.loading && !lib.tracks.length" class="text-on-surface-variant font-body-md py-16 text-center">
           <p class="mb-2">No tracks yet.</p>
           <p class="text-[13px]">
             Import an audio file — it is transcoded to <code class="font-label-mono">&lt;name&gt;.ogg</code>, the only
@@ -608,7 +669,7 @@ async function install(pack?: string) {
           </p>
         </div>
 
-        <template v-else>
+        <template v-else-if="lib.tracks.length">
           <!-- Selection toolbar: tick songs (or all of them) to chart in bulk -->
           <div
             class="sticky top-0 z-10 -mx-2 mb-4 px-3 py-2 rounded-xl flex flex-wrap items-center gap-3 text-[12px] transition-colors"
@@ -641,7 +702,7 @@ async function install(pack?: string) {
             </button>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter pb-8">
+          <div class="pb-8" :class="view.compact ? 'flex flex-col gap-1' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter'">
             <TrackCard
               v-for="t in filtered"
               :key="t.base"
@@ -649,6 +710,8 @@ async function install(pack?: string) {
               :selected="t.base === lib.selectedBase"
               :checked="checked.has(t.base)"
               :busy="converting === t.base"
+              :compact="view.compact"
+              :pack="packOf(t.base)"
               @select="lib.select($event)"
               @check="toggleCheck"
               @convert="convert"
