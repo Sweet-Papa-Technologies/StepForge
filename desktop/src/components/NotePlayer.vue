@@ -407,6 +407,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(raf);
   ro?.disconnect();
   audio.value?.pause();
+  setSource(""); // lets go of the file: Windows cannot delete one that is open
 });
 </script>
 

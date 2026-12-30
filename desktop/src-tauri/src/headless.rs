@@ -29,6 +29,9 @@
 //!   StepForge --headless generate --track my_song --difficulties easy,hard \
 //!       --chart-model flow-v1.6                          (Classic: the model's chart as written)
 //!   StepForge --headless install  --base my_song --pack "My Mix"
+//!   StepForge --headless install  --pack "My Mix"     (every charted song in it)
+//!   StepForge --headless delete   --base my_song [--from-game]
+//!                                            (the song and all made for it; its game copies only if asked)
 //!   StepForge --headless batch    --manifest mix.json [--force]
 
 use std::collections::HashMap;
@@ -183,6 +186,16 @@ fn generate(app: &AppHandle, kv: &HashMap<String, String>, flags: &[String]) -> 
 }
 
 fn install(app: &AppHandle, kv: &HashMap<String, String>) -> bool {
+    // Only a pack: all of it, as "Install pack" does.
+    if let (None, Some(pack)) = (kv.get("base"), kv.get("pack")) {
+        let r = crate::commands::install_to_game(app.clone(), None, Some(pack.clone()));
+        let ok = r.is_ok();
+        out(match r {
+            Ok(v) => json!({"ok": true, "op": "install", "pack": pack, "result": v}),
+            Err(e) => json!({"ok": false, "op": "install", "pack": pack, "error": e}),
+        });
+        return ok;
+    }
     let base = need(kv, "base").clone();
     if let Some(pack) = kv.get("pack") {
         if let Err(e) = crate::commands::set_song_pack(app.clone(), base.clone(), pack.clone()) {
@@ -201,6 +214,20 @@ fn install(app: &AppHandle, kv: &HashMap<String, String>) -> bool {
             false
         }
     }
+}
+
+/// The Library's delete, with what its dialog shows first.
+fn delete(app: &AppHandle, kv: &HashMap<String, String>, flags: &[String]) -> bool {
+    let base = need(kv, "base").clone();
+    let from_game = flags.iter().any(|f| f == "from-game");
+    let res = crate::commands::delete_preview(app.clone(), vec![base.clone()])
+        .and_then(|p| crate::commands::delete_song(app.clone(), base.clone(), from_game).map(|()| p));
+    let ok = res.is_ok();
+    out(match res {
+        Ok(p) => json!({"ok": true, "op": "delete", "base": base, "fromGame": from_game, "preview": p}),
+        Err(e) => json!({"ok": false, "op": "delete", "base": base, "error": e}),
+    });
+    ok
 }
 
 /// A whole mix in one call: generate every song, install each as it finishes.
@@ -343,7 +370,7 @@ pub fn main(ctx: tauri::Context) -> ! {
         .cloned()
         .collect();
     let sub = rest.first().cloned().unwrap_or_else(|| {
-        fail("usage: --headless <tracks|settings|status|selftest|diagnostics|import|generate|install|batch> [flags]")
+        fail("usage: --headless <tracks|settings|status|selftest|diagnostics|import|generate|install|delete|batch> [flags]")
     });
     let (kv, flags) = parse_flags(&rest[1..]);
 
@@ -438,6 +465,7 @@ pub fn main(ctx: tauri::Context) -> ! {
         }
         "generate" => generate(&handle, &kv, &flags),
         "install" => install(&handle, &kv),
+        "delete" => delete(&handle, &kv, &flags),
         "batch" => batch(&handle, &kv, &flags),
         other => fail(format!("unknown headless command '{other}'")),
     };

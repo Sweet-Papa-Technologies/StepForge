@@ -21,6 +21,7 @@ import PackCombobox from "../components/PackCombobox.vue";
 import SongDetails from "../components/SongDetails.vue";
 import DropZone from "../components/DropZone.vue";
 import ImportSongs from "../components/ImportSongs.vue";
+import DeleteSongs from "../components/DeleteSongs.vue";
 import TrackCard from "../components/TrackCard.vue";
 import Spinner from "../components/Spinner.vue";
 import AnalysisCanvas from "../components/AnalysisCanvas.vue";
@@ -66,7 +67,7 @@ async function trackMenu({ event, track }: { event: MouseEvent; track: Track }) 
       action: () => void router.push({ name: "analyze", params: { base }, query: { run: "1" } }),
     },
     {
-      label: checked.value.has(base) ? "Deselect" : "Select for bulk generation",
+      label: checked.value.has(base) ? "Deselect" : "Select",
       icon: "done_all",
       separatorBefore: true,
       disabled: !track.isOgg,
@@ -93,7 +94,7 @@ async function trackMenu({ event, track }: { event: MouseEvent; track: Track }) 
       action: () => convert(track),
     },
     {
-      label: "Reveal in Finder",
+      label: isMac ? "Reveal in Finder" : "Show in folder",
       icon: "folder_open",
       action: () => void revealItemInDir(track.path),
     },
@@ -105,11 +106,20 @@ async function trackMenu({ event, track }: { event: MouseEvent; track: Track }) 
         notice.value = `Copied "${track.id}"`;
       },
     },
+    {
+      label: "Delete song…",
+      icon: "delete",
+      separatorBefore: true,
+      danger: true,
+      disabled: !!heldBy([track]),
+      action: () => askDelete([track]),
+    },
   ];
   menu.value?.open(event, items);
 }
 
 const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+const tickHint = `Tick songs to generate or delete several at once. Shift-click ticks a range, ${isMac ? "⌘" : "Ctrl+"}A all.`;
 const lib = useLibrary();
 const engine = useEngine();
 const settings = useSettings();
@@ -180,6 +190,37 @@ function showAll() {
   picked.value = "";
 }
 
+/* ------------------------------- deleting -------------------------------- */
+/** The songs the delete dialog is about. */
+const deleting = ref<Track[] | null>(null);
+/** Why these songs cannot be deleted right now. */
+function heldBy(tracks: Track[]): string {
+  if (batch.running) return "Songs are being generated. You can delete when that is done.";
+  if (!tracks.some((t) => engine.busyFor(t.id))) return "";
+  return tracks.length === 1 ? "StepForge is still working on this song." : "StepForge is still working on one of these songs.";
+}
+function askDelete(tracks: Track[]) {
+  if (tracks.length && !heldBy(tracks)) deleting.value = tracks;
+}
+async function afterDelete(r: { songs: Track[]; fromGame: boolean; inGame: number }) {
+  const gone = new Set(r.songs.map((t) => t.base));
+  // Stay where the user was in the list: on the next song, or the one before.
+  if (lib.selectedBase && gone.has(lib.selectedBase)) {
+    const list = filtered.value;
+    const i = list.findIndex((t) => t.base === lib.selectedBase);
+    const left = (t: Track) => !gone.has(t.base);
+    lib.selectedBase = (list.slice(i + 1).find(left) ?? list.slice(0, Math.max(i, 0)).reverse().find(left))?.base ?? null;
+  }
+  await Promise.all([lib.refresh(), loadPacks()]);
+  notice.value =
+    (r.songs.length === 1 ? `Deleted “${r.songs[0].title}”.` : `Deleted ${r.songs.length} songs.`) +
+    (!r.inGame
+      ? ""
+      : r.fromGame
+        ? ` ${r.inGame === 1 ? "The copy in your game is" : "The copies in your game are"} gone too. To update the game’s song list, choose Reload Songs/Courses in its options.`
+        : ` Your game still has ${r.songs.length === 1 ? "its copy" : r.inGame === 1 ? "a copy of 1 of them" : `copies of ${r.inGame} of them`}.`);
+}
+
 const importer = ref<InstanceType<typeof ImportSongs> | null>(null);
 /** Importing selects the new song, so the one that is open is left first. */
 const importSongs = async () => {
@@ -189,6 +230,7 @@ onBeforeRouteLeave(() => lib.leave());
 
 /** Files dropped on the window: artwork on its box, songs anywhere else. */
 const drag = useFileDrop(async (paths, target) => {
+  if (deleting.value) return;
   if (target === "banner" || target === "background") {
     if (paths.length > 1) lib.error = `Drop one file at a time on the ${target}.`;
     else await setAsset(target, paths[0]);
@@ -266,7 +308,7 @@ const packOptions = computed(() => {
   }));
 });
 
-/* -------------------- selection: tick songs for bulk generation ----------- */
+/* -------------------- selection: tick songs to generate or delete several - */
 /** Ticked songs (by base). A new Set on every change keeps it simply reactive. */
 const checked = ref<Set<string>>(new Set());
 let lastChecked: string | null = null;
@@ -314,6 +356,7 @@ watch(
 function onKey(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null;
   if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+  if (document.querySelector('[aria-modal="true"]')) return; // the list is behind a dialog
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
     const next = new Set(checked.value);
@@ -504,6 +547,7 @@ async function install(pack?: string) {
 <template>
   <div class="h-full flex flex-col">
     <ContextMenu ref="menu" />
+    <DeleteSongs v-if="deleting" :tracks="deleting" @close="deleting = null" @deleted="afterDelete" />
     <header class="h-16 border-b border-outline-variant flex items-center justify-between px-margin-desktop shrink-0 bg-surface">
       <div class="flex items-center gap-4 flex-1 max-w-md">
         <div class="relative w-full">
@@ -595,6 +639,18 @@ async function install(pack?: string) {
 
     <EngineBanner />
 
+    <!-- Above the list, not in it: an answer to something done far down is still seen -->
+    <div v-if="notice || lib.error" class="px-margin-desktop pt-3 flex flex-col gap-2 shrink-0 text-body-md">
+      <div v-if="notice" role="status" class="px-4 py-2 rounded-lg border border-green-500/40 bg-green-500/10 text-green-300 flex items-start justify-between gap-4">
+        <span class="min-w-0 break-words">{{ notice }}</span>
+        <button class="shrink-0 text-on-surface-variant hover:text-on-surface" aria-label="Close this message" @click="notice = null">✕</button>
+      </div>
+      <div v-if="lib.error" role="alert" class="px-4 py-2 rounded-lg border border-error/40 bg-error-container/20 text-error flex items-start justify-between gap-4">
+        <span class="min-w-0 max-h-32 overflow-y-auto whitespace-pre-wrap break-words">{{ lib.error }}</span>
+        <button class="shrink-0 text-on-surface-variant hover:text-on-surface" aria-label="Close this message" @click="lib.error = null">✕</button>
+      </div>
+    </div>
+
     <div class="relative flex-1 flex overflow-hidden">
       <!-- Lets the pointer through: what is under it decides where a file lands -->
       <div
@@ -608,14 +664,6 @@ async function install(pack?: string) {
       <div class="flex-1 overflow-y-auto p-margin-desktop scrollbar-hide">
         <DropZone class="mb-6" :disabled="!lib.canImport" :busy="importer?.busy" @pick="importSongs" />
         <ImportSongs ref="importer" @imported="(n: number) => (notice = n === 1 ? 'Imported 1 song' : `Imported ${n} songs`)" />
-
-        <div v-if="notice" class="mb-4 p-3 rounded-lg border border-green-500/40 bg-green-500/10 text-green-300 text-body-md flex justify-between">
-          <span>{{ notice }}</span>
-          <button class="text-on-surface-variant" @click="notice = null">✕</button>
-        </div>
-        <div v-if="lib.error" class="mb-6 p-4 rounded-lg border border-error/40 bg-error-container/20 text-error text-body-md whitespace-pre-wrap">
-          {{ lib.error }}
-        </div>
 
         <div v-if="lib.loading && !lib.tracks.length" class="text-on-surface-variant font-label-mono flex items-center gap-2 py-6">
           <Spinner :size="18" /> Loading library…
@@ -669,10 +717,10 @@ async function install(pack?: string) {
         <template v-else-if="lib.tracks.length">
           <!-- Selection toolbar: tick songs (or all of them) to chart in bulk -->
           <div
-            class="sticky top-0 z-10 -mx-2 mb-4 px-3 py-2 rounded-xl flex flex-wrap items-center gap-3 text-[12px] transition-colors"
-            :class="checked.size ? 'bg-surface-container-high border border-secondary-container/40' : 'bg-surface/90 backdrop-blur border border-transparent'"
+            class="sticky -top-margin-desktop z-20 -mx-2 mb-4 px-3 py-2 rounded-xl flex items-center gap-3 text-[12px] transition-colors"
+            :class="checked.size ? 'bg-surface-container-high border border-secondary-container/40' : 'bg-surface border border-transparent'"
           >
-            <label class="flex items-center gap-2 cursor-pointer select-none text-on-surface">
+            <label class="shrink-0 flex items-center gap-2 cursor-pointer select-none text-on-surface">
               <input
                 type="checkbox"
                 class="w-4 h-4 accent-[#00eefc] cursor-pointer"
@@ -683,19 +731,29 @@ async function install(pack?: string) {
               />
               {{ allChecked ? "Deselect all" : "Select all" }}
             </label>
-            <span v-if="checked.size" class="font-label-mono text-on-surface-variant">
+            <span v-if="checked.size" class="shrink-0 font-label-mono text-on-surface-variant">
               {{ checked.size }} selected
               <button class="ml-2 underline hover:text-on-surface" @click="clearChecked">Clear</button>
             </span>
-            <span v-else class="text-on-surface-variant">Tick songs to generate several at once (Shift-click for a range, {{ isMac ? "⌘" : "Ctrl+" }}A for all).</span>
+            <span v-else class="flex-1 min-w-0 truncate text-on-surface-variant" :title="tickHint">{{ tickHint }}</span>
             <button
-              class="ml-auto bg-primary-container text-on-primary-container px-4 py-1.5 rounded-full font-label-mono hover:bg-primary hover:text-on-primary transition-colors flex items-center gap-2 disabled:opacity-40"
+              v-if="checked.size"
+              class="shrink-0 ml-auto px-4 py-1.5 rounded-full font-label-mono border border-outline-variant text-on-surface hover:border-error hover:text-error transition-colors flex items-center gap-2 disabled:opacity-40"
+              :disabled="!!heldBy(checkedTracks)"
+              :title="heldBy(checkedTracks) || 'Delete the selected songs from your library'"
+              @click="askDelete(checkedTracks)"
+            >
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+              Delete
+            </button>
+            <button
+              class="shrink-0 bg-primary-container text-on-primary-container px-4 py-1.5 rounded-full font-label-mono hover:bg-primary hover:text-on-primary transition-colors flex items-center gap-2 disabled:opacity-40"
               :disabled="!checked.size || batch.running"
               :title="batch.running ? 'A bulk run is already going' : 'Generate charts for the selected songs'"
               @click="openBatch"
             >
               <span class="material-symbols-outlined text-[16px]">auto_awesome</span>
-              Generate {{ checked.size ? `${checked.size} selected` : "selected" }}
+              {{ checked.size ? "Generate" : "Generate selected" }}
             </button>
           </div>
 
@@ -884,6 +942,14 @@ async function install(pack?: string) {
             <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
             {{ lib.selected.status === "charted" ? "Open Results" : "Generate Charts" }}
           </button>
+          <button
+            class="w-full mt-2 py-1.5 rounded-lg text-[12px] text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none"
+            :disabled="!!heldBy([lib.selected])"
+            @click="askDelete([lib.selected])"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span> Delete song…
+          </button>
+          <p v-if="heldBy([lib.selected])" class="text-[11px] text-on-surface-variant text-center">{{ heldBy([lib.selected]) }}</p>
         </div>
       </aside>
     </div>

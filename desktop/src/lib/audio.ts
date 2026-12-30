@@ -8,6 +8,9 @@ export interface Peaks {
 
 const cache = new Map<string, Peaks>();
 
+/** Forget every waveform: a file that was deleted can come back as another song. */
+export const clearPeaks = () => cache.clear();
+
 async function decode(filePath: string): Promise<AudioBuffer> {
   const res = await fetch(convertFileSrc(filePath));
   const bytes = await res.arrayBuffer();

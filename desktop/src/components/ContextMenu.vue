@@ -26,8 +26,8 @@ function open(e: MouseEvent, list: MenuItem[]) {
   e.stopPropagation();
   if (!list.length) return;
   items.value = list;
-  // Keep the menu inside the viewport.
-  const h = list.length * 34 + 12;
+  // Keep the menu inside the viewport: 36 px a row, 9 px a divider.
+  const h = list.length * 36 + list.filter((i) => i.separatorBefore).length * 9 + 14;
   x.value = Math.min(e.clientX, window.innerWidth - WIDTH - 8);
   y.value = Math.min(e.clientY, Math.max(8, window.innerHeight - h - 8));
   visible.value = true;

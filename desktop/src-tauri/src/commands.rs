@@ -74,8 +74,6 @@ pub struct Track {
     pub targets: Vec<String>,
 }
 
-const AUDIO_EXTS: [&str; 6] = ["ogg", "wav", "mp3", "flac", "m4a", "aac"];
-
 fn analysis_dir(root: &Path) -> PathBuf {
     root.join("build/analysis")
 }
@@ -216,27 +214,9 @@ fn parse_tuple_rhs(v: &str) -> Option<(String, String)> {
     Some((parts.next()?, parts.next()?))
 }
 
-fn scan_dir(dir: &Path, out: &mut Vec<PathBuf>) {
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_file() {
-                if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
-                    if AUDIO_EXTS.contains(&ext.to_lowercase().as_str()) {
-                        out.push(p);
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Is there an audio file of this name in the library?
 fn in_library(root: &Path, base: &str) -> bool {
-    let mut files = Vec::new();
-    scan_dir(&root.join("public/assets/tracks"), &mut files);
-    scan_dir(&root.join("assets/tracks"), &mut files);
-    files.iter().any(|p| p.file_stem().is_some_and(|s| s == base))
+    crate::library::song_bases(root).contains(base)
 }
 
 fn emitted_targets(root: &Path, base: &str) -> Vec<String> {
@@ -371,13 +351,9 @@ fn track_from_path(
 pub fn list_tracks(app: AppHandle) -> Result<Vec<Track>, String> {
     let root = engine::repo_root(&app)?;
     let (cat, meta) = catalogue(&root);
-    let mut paths = Vec::new();
-    scan_dir(&root.join("public/assets/tracks"), &mut paths);
-    scan_dir(&root.join("assets/tracks"), &mut paths);
-
     // Dedupe by stem, preferring the .ogg the engine can actually open.
     let mut best: HashMap<String, PathBuf> = HashMap::new();
-    for p in paths {
+    for p in crate::library::audio_files(&root) {
         let stem = p
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1842,7 +1818,7 @@ fn place_of(app: &AppHandle, root: &Path, base: &str) -> Option<PathBuf> {
 #[tauri::command(async)]
 pub fn list_packs(app: AppHandle) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let packs = crate::library::load_packs(&root);
+    let packs = crate::library::packs_in_library(&root);
     let mut names: Vec<String> = packs.assignments.values().cloned().collect();
     names.sort();
     names.dedup();
@@ -1910,9 +1886,11 @@ pub fn install_to_game(
             songs_dir.display()
         ));
     }
-    let assignments = crate::library::load_packs(&root).assignments;
+    let assignments = crate::library::packs_in_library(&root).assignments;
 
     let targets: Vec<String> = match (&base, &pack) {
+        // Its charts can be there still when its file was deleted by hand.
+        (Some(b), _) if !in_library(&root, b) => return Err(format!("“{b}” is not in your library.")),
         (Some(b), _) => vec![b.clone()],
         (None, Some(p)) => crate::library::Packs {
             assignments: assignments.clone(),
@@ -1952,6 +1930,53 @@ pub fn install_to_game(
         return Err("There are no charts to install yet. Generate them first.".into());
     }
     Ok(json!({ "installed": installed, "skipped": skipped }))
+}
+
+/* -------------------------------- delete --------------------------------- */
+
+/// What deleting a song would touch besides the app's own data.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePreview {
+    pub base: String,
+    /// Copies of it in the game.
+    pub in_game: Vec<String>,
+    /// Audio that was put in the library folder by hand (see `remove::hand_placed`).
+    pub hand_placed: Vec<String>,
+}
+
+#[tauri::command(async)]
+pub fn delete_preview(app: AppHandle, bases: Vec<String>) -> Result<Vec<DeletePreview>, String> {
+    let root = engine::repo_root(&app)?;
+    let text = |p: PathBuf| p.to_string_lossy().to_string();
+    bases
+        .into_iter()
+        .map(|base| {
+            crate::remove::check_base(&base)?;
+            Ok(DeletePreview {
+                in_game: installs::copies(&root, &base, place_of(&app, &root, &base)).into_iter().map(text).collect(),
+                hand_placed: crate::remove::hand_placed(&root, &base).into_iter().map(text).collect(),
+                base,
+            })
+        })
+        .collect()
+}
+
+/// Delete a song with everything made for it, and with `from_game` its copies
+/// in the game too. The file it was imported from is somewhere else and is not
+/// touched. The caller makes sure no job is running for the song.
+#[tauri::command(async)]
+pub fn delete_song(app: AppHandle, base: String, from_game: bool) -> Result<(), String> {
+    crate::remove::check_base(&base)?;
+    let root = engine::repo_root(&app)?;
+    // Before its name and pack are forgotten, which say where to look.
+    let here = place_of(&app, &root, &base);
+    installs::note_copies(&root, &base, here.clone())?;
+    let in_game = if from_game { installs::copies(&root, &base, here) } else { Vec::new() };
+    let (cat, _) = catalogue(&root);
+    let mut ids: Vec<&str> = cat.iter().filter(|(_, b)| **b == base).map(|(id, _)| id.as_str()).collect();
+    ids.push(&base);
+    crate::remove::delete_song(&root, &base, &ids, &in_game)
 }
 
 /* ------------------------------- song art -------------------------------- */

@@ -5,10 +5,34 @@
 //! Pack membership is app-side metadata (the engine has no concept of it) and
 //! lives in `build/packs.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+/// Where the library keeps its audio. A song is in the library when either
+/// folder holds an audio file of its name.
+pub const TRACK_DIRS: [&str; 2] = ["public/assets/tracks", "assets/tracks"];
+const AUDIO_EXTS: [&str; 6] = ["ogg", "wav", "mp3", "flac", "m4a", "aac"];
+
+/// Every audio file in the library's folders.
+pub fn audio_files(root: &Path) -> Vec<PathBuf> {
+    let is_audio = |p: &Path| {
+        let ext = p.extension().and_then(|s| s.to_str()).map(str::to_lowercase);
+        p.is_file() && ext.is_some_and(|e| AUDIO_EXTS.contains(&e.as_str()))
+    };
+    TRACK_DIRS
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+        .flat_map(|rd| rd.flatten().map(|e| e.path()))
+        .filter(|p| is_audio(p))
+        .collect()
+}
+
+/// The base of every song in the library.
+pub fn song_bases(root: &Path) -> BTreeSet<String> {
+    audio_files(root).iter().filter_map(|p| p.file_stem()?.to_str().map(String::from)).collect()
+}
 
 /// `base` -> pack name. Songs with no entry are unfiled.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -49,6 +73,25 @@ pub fn save_packs(root: &Path, p: &Packs) -> Result<(), String> {
     }
     std::fs::write(path, serde_json::to_string_pretty(p).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())
+}
+
+/// The packs, without songs that are no longer in the library. Up to beta 13 a
+/// song could only be removed by deleting its file, which left its pack entry
+/// (and its charts) behind, and "Install pack" brought it back.
+pub fn packs_in_library(root: &Path) -> Packs {
+    let songs = song_bases(root);
+    let mut p = load_packs(root);
+    p.assignments.retain(|base, _| songs.contains(base));
+    p
+}
+
+/// Forget which pack a song is in.
+pub fn unfile(root: &Path, base: &str) -> Result<(), String> {
+    let mut p = load_packs(root);
+    match p.assignments.remove(base) {
+        Some(_) => save_packs(root, &p),
+        None => Ok(()),
+    }
 }
 
 /// The game's `Songs` directory. Mirrors `tools/chartbench/itg_paths.py` so the
@@ -403,6 +446,29 @@ mod tests {
         assert_eq!(back.assignments.get("song_a").map(String::as_str), Some("My Pack"));
         // Missing file is an empty set, not an error.
         assert!(load_packs(&d.join("nope")).assignments.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Songs deleted by hand in an older version leave their pack entry behind.
+    #[test]
+    fn a_song_no_longer_in_the_library_is_in_no_pack() {
+        let d = tmp("gone");
+        for (dir, file) in [("public/assets/tracks", "here.ogg"), ("assets/tracks", "unconverted.MP3")] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            std::fs::write(d.join(dir).join(file), "audio").unwrap();
+        }
+        std::fs::write(d.join("assets/tracks/gone.txt"), "not audio").unwrap();
+        let mut p = Packs::default();
+        for s in ["here", "unconverted", "gone"] {
+            p.assignments.insert(s.into(), "Mix".into());
+        }
+        save_packs(&d, &p).unwrap();
+        assert_eq!(packs_in_library(&d).songs_in("Mix"), vec!["here", "unconverted"]);
+        // The entry itself is kept: the file may only be missing for now.
+        assert_eq!(load_packs(&d).assignments.len(), 3);
+        unfile(&d, "gone").unwrap();
+        unfile(&d, "never_filed").unwrap();
+        assert_eq!(load_packs(&d).assignments.len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

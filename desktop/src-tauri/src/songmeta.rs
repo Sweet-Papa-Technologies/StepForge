@@ -80,6 +80,17 @@ pub fn save(root: &Path, id: &str, title: &str, artist: &str, folder: Option<&st
     Ok(meta)
 }
 
+/// Forget what these songs are called.
+pub fn forget(root: &Path, ids: &[&str]) -> Result<(), String> {
+    let mut names = load(root)?;
+    let before = names.len();
+    names.retain(|id, _| !ids.contains(&id.as_str()));
+    if names.len() == before {
+        return Ok(());
+    }
+    store(root, &names)
+}
+
 /// The marker beta 12 and earlier wrote above the names they added to config.py.
 const LEGACY_MARKER: &str = "# --- Registered from StepForge Desktop ---";
 
