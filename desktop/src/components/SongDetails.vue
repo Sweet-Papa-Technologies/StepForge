@@ -179,7 +179,7 @@ const link = "text-[11px] text-secondary-container hover:underline text-left bre
     <p v-if="clash" class="text-[11px] text-tertiary-fixed-dim mt-1">
       “{{ clash.title }}” uses this folder name in the same pack, so only one of them can be installed. Change one of the names.
     </p>
-    <p class="text-[11px] text-on-surface-variant mt-1 mb-2 break-words">In your game: {{ pack }} / {{ folder }}</p>
+    <p class="text-[11px] text-on-surface-variant mt-1 mb-2 break-words">Folder in the game: {{ pack }} / {{ folder }}</p>
 
     <button
       type="submit"
