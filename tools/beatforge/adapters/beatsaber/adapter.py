@@ -350,7 +350,7 @@ def _run_critic(track_id, diff, analysis, objs, client, pass_no: int = 1,
 
 def _track_meta(track_id: str, analysis: dict) -> dict:
     base = config.TRACK_CATALOGUE.get(track_id, track_id)
-    title, artist = config.TRACK_META.get(track_id, (base, "beatforge"))
+    title, artist = config.track_meta(track_id)
     return {"title": title, "artist": artist, "music": f"{base}.ogg"}
 
 

@@ -104,6 +104,19 @@ fn safe_base(name: &str) -> String {
     }
 }
 
+/// The library name for an imported file. Letters outside a-z are dropped from a
+/// slug, so two songs named in Korean would both become `song` and the second
+/// would replace the first; those names get a short code of the full name.
+fn import_base(stem: &str) -> String {
+    let slug = safe_base(stem);
+    if !stem.chars().any(|c| !c.is_ascii() && c.is_alphanumeric()) {
+        return slug;
+    }
+    // FNV-1a: the same file gets the same name in every version of the app.
+    let hash = stem.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    format!("{slug}_{hash:08x}")
+}
+
 /// Parse `TRACK_CATALOGUE` (id -> base) and `TRACK_META` (id -> title, artist)
 /// out of config.py so the UI shows real titles for registered tracks.
 fn catalogue(root: &Path) -> (HashMap<String, String>, HashMap<String, (String, String)>) {
@@ -157,6 +170,10 @@ fn catalogue(root: &Path) -> (HashMap<String, String>, HashMap<String, (String, 
             continue;
         }
     }
+    // Names the user gave, or that came from the file's own tags.
+    for (id, m) in crate::songmeta::load(root).unwrap_or_default() {
+        meta.insert(id, (m.title, m.artist));
+    }
     (cat, meta)
 }
 
@@ -191,32 +208,8 @@ fn parse_tuple(t: &str) -> Option<(String, String, String)> {
     Some((k, a, b))
 }
 fn parse_tuple_rhs(v: &str) -> Option<(String, String)> {
-    let inner = between(v, '(', ')')?;
-    let mut parts = Vec::new();
-    let mut cur = String::new();
-    let mut q: Option<char> = None;
-    for ch in inner.chars() {
-        match q {
-            Some(qc) => {
-                if ch == qc {
-                    q = None;
-                    parts.push(std::mem::take(&mut cur));
-                } else {
-                    cur.push(ch);
-                }
-            }
-            None => {
-                if ch == '\'' || ch == '"' {
-                    q = Some(ch);
-                }
-            }
-        }
-    }
-    if parts.len() >= 2 {
-        Some((parts[0].clone(), parts[1].clone()))
-    } else {
-        None
-    }
+    let mut parts = crate::songmeta::python_strings(between(v, '(', ')')?).into_iter();
+    Some((parts.next()?, parts.next()?))
 }
 
 fn scan_dir(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -613,20 +606,52 @@ fn transcode_to_ogg(
     Ok(out)
 }
 
+/// A file about to be imported: what it would be called, and what it is saved as.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongSuggestion {
+    pub path: String,
+    pub base: String,
+    pub title: String,
+    pub artist: String,
+}
+
+/// Title and artist for each file, from its tags or else its name, for the user
+/// to check before importing. A song already in the library under the same name
+/// keeps the title and artist it was given.
+#[tauri::command(async)]
+pub fn suggest_song_names(app: AppHandle, paths: Vec<String>) -> Result<Vec<SongSuggestion>, String> {
+    let root = engine::repo_root(&app)?;
+    let saved = crate::songmeta::load(&root).unwrap_or_default();
+    Ok(paths
+        .into_iter()
+        .map(|path| {
+            let file = PathBuf::from(&path);
+            let base = import_base(file.file_stem().and_then(|s| s.to_str()).unwrap_or("song"));
+            let m = saved.get(&base).cloned().unwrap_or_else(|| crate::songmeta::suggest(&file));
+            SongSuggestion { path, base, title: m.title, artist: m.artist }
+        })
+        .collect())
+}
+
 #[tauri::command(async)]
 pub fn import_track(
     app: AppHandle,
     source: String,
     title: Option<String>,
+    artist: Option<String>,
 ) -> Result<Track, String> {
     let root = engine::repo_root(&app)?;
     let src = PathBuf::from(&source);
     if !src.is_file() {
         return Err(format!("no such file: {source}"));
     }
-    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("song");
-    let base = safe_base(title.as_deref().unwrap_or(stem));
+    let base = import_base(src.file_stem().and_then(|s| s.to_str()).unwrap_or("song"));
+    let named = crate::songmeta::suggest(&src);
+    let title = title.filter(|t| !t.trim().is_empty()).unwrap_or(named.title);
+    let artist = artist.unwrap_or(named.artist);
     let out = transcode_to_ogg(&app, &root, &src, &base)?;
+    name_song(&app, &root, &base, &title, &artist)?;
     let (cat, meta) = catalogue(&root);
     Ok(track_from_path(&root, &out, &cat, &meta))
 }
@@ -643,6 +668,11 @@ pub fn convert_track(app: AppHandle, path: String) -> Result<Track, String> {
         .to_string();
     let out = transcode_to_ogg(&app, &root, &src, &base)?;
     let (cat, meta) = catalogue(&root);
+    if !meta.contains_key(&base) {
+        let m = crate::songmeta::suggest(&src);
+        name_song(&app, &root, &base, &m.title, &m.artist)?;
+    }
+    let (_, meta) = catalogue(&root);
     Ok(track_from_path(&root, &out, &cat, &meta))
 }
 
@@ -2386,55 +2416,54 @@ pub fn cli_support_cached(app: &AppHandle) -> CliSupport {
     support
 }
 
-/// Register a track's title/artist in config.py's TRACK_META, following the
-/// existing generated-block convention. Without this, exported simfiles are
-/// titled with the raw slug (see the comment above the Founders Mix block).
+/// Save what a song is called and write it into the charts it already has.
+/// Returns (simfiles changed, whether the copy in the game was changed too).
+fn name_song(
+    app: &AppHandle,
+    root: &Path,
+    id: &str,
+    title: &str,
+    artist: &str,
+) -> Result<(usize, bool), String> {
+    let meta = crate::songmeta::save(root, id, title, artist)?;
+    let (cat, _) = catalogue(root);
+    let base = cat.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let changed = crate::library::set_song_names(
+        &target_dir(root, "stepforge").join(&base),
+        &meta.title,
+        &meta.artist,
+    )?;
+    // The copy "Install song" made, if there is one where it would put it now.
+    let songs_dir = match engine::load_settings(app).songs_dir.trim() {
+        "" => crate::library::default_songs_dir(),
+        dir => Some(PathBuf::from(dir)),
+    };
+    let pack = crate::library::load_packs(root)
+        .assignments
+        .get(&base)
+        .cloned()
+        .unwrap_or_else(|| "StepForge".to_string());
+    let mut in_game = false;
+    if let Some(dir) = songs_dir.map(|d| d.join(pack).join(&base)) {
+        if changed > 0 && crate::library::is_stepforge_song(&dir) {
+            in_game = crate::library::set_song_names(&dir, &meta.title, &meta.artist)? > 0;
+        }
+    }
+    Ok((changed, in_game))
+}
+
+/// Set a song's title and artist. Charts it already has are updated in place,
+/// here and in the game; nothing is generated again.
 #[tauri::command(async)]
-pub fn register_track_meta(
+pub fn set_song_meta(
     app: AppHandle,
     track_id: String,
     title: String,
     artist: String,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let cfg = root.join("tools/beatforge/config.py");
-    let src = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
-
-    // Escape for a Python single-quoted literal, and flatten newlines/CR so a
-    // pasted value can never break config.py.
-    let esc = |s: &str| {
-        s.replace('\\', "\\\\")
-            .replace('\'', "\\'")
-            .replace(['\n', '\r'], " ")
-            .trim()
-            .to_string()
-    };
-    if track_id.trim().is_empty() || track_id.contains(['\'', '\\', '\n']) {
-        return Err("invalid track id".into());
-    }
-    let line = format!(
-        "TRACK_META['{}'] = ('{}', '{}')",
-        esc(&track_id),
-        esc(&title),
-        esc(&artist)
-    );
-    let prefix = format!("TRACK_META['{}']", track_id);
-
-    let mut lines: Vec<String> = src.lines().map(|s| s.to_string()).collect();
-    if let Some(existing) = lines
-        .iter_mut()
-        .find(|l| l.trim_start().starts_with(&prefix))
-    {
-        *existing = line;
-    } else {
-        let marker = "# --- Registered from StepForge Desktop ---";
-        if !src.contains(marker) {
-            lines.push(String::new());
-            lines.push(marker.to_string());
-        }
-        lines.push(line);
-    }
-    std::fs::write(&cfg, lines.join("\n") + "\n").map_err(|e| e.to_string())
+    let (charts, in_game) = name_song(&app, &root, &track_id, &title, &artist)?;
+    Ok(json!({ "charts": charts, "inGame": in_game }))
 }
 
 /// Copy an emitted song folder to a destination. Returns the created path.
@@ -2544,6 +2573,27 @@ mod tests {
         let denied = Error::new(ErrorKind::PermissionDenied, "denied");
         assert!(NoFfmpeg::new(false, &denied).note().contains("on the PATH did not start: denied"));
         assert_eq!(file_kind(Path::new("/x/A Song.MP3")), ".mp3");
+    }
+
+    #[test]
+    fn songs_named_in_other_scripts_do_not_replace_each_other() {
+        assert_eq!(import_base("Midnight City"), "midnight_city");
+        assert_eq!(import_base("Don\u{2019}t Stop"), "don_t_stop", "punctuation is not a letter");
+        let (a, b) = (import_base("BTS - 봄날"), import_base("BTS - 피 땀 눈물"));
+        assert!(a.starts_with("bts_") && b.starts_with("bts_"));
+        assert_ne!(a, b);
+        assert_ne!(import_base("밤편지"), import_base("좋은 날"));
+        assert_eq!(a, import_base("BTS - 봄날"), "importing a file again finds the same song");
+    }
+
+    #[test]
+    fn a_saved_name_is_what_the_library_shows() {
+        let f = fixture("names");
+        std::fs::create_dir_all(f.0.join("tools/beatforge")).unwrap();
+        std::fs::write(f.0.join("tools/beatforge/config.py"), "TRACK_META['a'] = ('It\\'s Old', 'X')\n").unwrap();
+        assert_eq!(catalogue(&f.0).1["a"].0, "It's Old");
+        crate::songmeta::save(&f.0, "a", "Don't Stop", "Me").unwrap();
+        assert_eq!(catalogue(&f.0).1["a"], ("Don't Stop".to_string(), "Me".to_string()));
     }
 
     #[test]

@@ -12,6 +12,7 @@ export interface Track {
   file: string;
   path: string;
   isOgg: boolean;
+  /** The song has been given a title and artist. */
   registered: boolean;
   bpm: number | null;
   offset: number | null;
@@ -21,6 +22,15 @@ export interface Track {
   sustainCount: number | null;
   status: TrackStatus;
   targets: Target[];
+}
+
+/** A file about to be imported, and what it would be called. */
+export interface SongSuggestion {
+  path: string;
+  /** The library name it is saved under; importing over an existing one replaces it. */
+  base: string;
+  title: string;
+  artist: string;
 }
 
 /** One arrow in a parsed simfile chart. */

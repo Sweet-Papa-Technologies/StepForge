@@ -19,7 +19,8 @@
 //!   StepForge --headless status              (what the GUI is told about the engine)
 //!   StepForge --headless selftest            (does this install work? exit 0/1)
 //!   StepForge --headless diagnostics         (the "Copy diagnostics" text, on stderr)
-//!   StepForge --headless import --file song.mp3   (add a song to the library)
+//!   StepForge --headless import --file song.mp3 [--title "Song"] [--artist "Name"]
+//!                                            (add a song; unnamed, its tags or file name are used)
 //!   StepForge --headless generate --track my_song --difficulties easy,hard
 //!   StepForge --headless generate --track my_song --difficulties easy,hard \
 //!       --style-preset itg_stamina --style-json '{"jump_share":0.12}'
@@ -417,7 +418,12 @@ pub fn main(ctx: tauri::Context) -> ! {
         }
         // The Library's import, and what the diagnostics would say about it.
         "import" => {
-            let res = crate::commands::import_track(handle.clone(), need(&kv, "file").clone(), None);
+            let res = crate::commands::import_track(
+                handle.clone(),
+                need(&kv, "file").clone(),
+                kv.get("title").cloned(),
+                kv.get("artist").cloned(),
+            );
             let log = crate::diagnostics::import_lines();
             match res {
                 Ok(t) => {
