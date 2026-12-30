@@ -21,7 +21,7 @@ const cfg = computed(() => {
 
 <template>
   <span
-    class="px-2 py-1 rounded text-[10px] font-label-mono border uppercase tracking-wider"
+    class="shrink-0 whitespace-nowrap px-2 py-1 rounded text-[10px] font-label-mono border uppercase tracking-wider"
     :class="cfg.cls"
   >
     {{ cfg.label }}

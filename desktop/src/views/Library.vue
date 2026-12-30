@@ -662,11 +662,8 @@ async function install(pack?: string) {
           <button class="text-secondary-container hover:underline text-[13px]" @click="showAll">Show all songs</button>
         </div>
         <div v-else-if="!lib.loading && !lib.tracks.length" class="text-on-surface-variant font-body-md py-16 text-center">
-          <p class="mb-2">No tracks yet.</p>
-          <p class="text-[13px]">
-            Import an audio file — it is transcoded to <code class="font-label-mono">&lt;name&gt;.ogg</code>, the only
-            format the engine reads.
-          </p>
+          <p class="mb-2">Your library is empty.</p>
+          <p class="text-[13px]">Drop some music on this window to start. StepForge works on its own copy, so your files stay as they are.</p>
         </div>
 
         <template v-else-if="lib.tracks.length">
@@ -702,7 +699,7 @@ async function install(pack?: string) {
             </button>
           </div>
 
-          <div class="pb-8" :class="view.compact ? 'flex flex-col gap-1' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter'">
+          <div class="pb-8" :class="view.compact ? 'flex flex-col gap-1' : 'grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-gutter'">
             <TrackCard
               v-for="t in filtered"
               :key="t.base"
@@ -752,38 +749,6 @@ async function install(pack?: string) {
             :reload-packs="loadPacks"
             @saved="(m: string) => (notice = m)"
           />
-
-          <div>
-            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Properties</span>
-            <ul class="space-y-1">
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">BPM</span>
-                <span class="text-primary-fixed-dim text-[12px] font-label-mono">{{ fmtBpm(lib.selected.bpm) }}</span>
-              </li>
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">Duration</span>
-                <span class="text-on-surface text-[12px] font-label-mono">{{ fmtDuration(lib.selected.durationSec) }}</span>
-              </li>
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">Onsets</span>
-                <span class="text-on-surface text-[12px] font-label-mono">{{ lib.selected.onsets ?? "—" }}</span>
-              </li>
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">Sustains</span>
-                <span class="text-on-surface text-[12px] font-label-mono">{{ lib.selected.sustainCount ?? "—" }}</span>
-              </li>
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">File</span>
-                <span class="text-on-surface text-[12px] font-label-mono truncate max-w-[140px]" :title="lib.selected.file">
-                  {{ lib.selected.file }}
-                </span>
-              </li>
-              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
-                <span class="text-on-surface-variant text-[12px]">Size</span>
-                <span class="text-on-surface text-[12px] font-label-mono">{{ fmtSize(lib.selected.sizeBytes) }}</span>
-              </li>
-            </ul>
-          </div>
 
           <!-- Artwork, and installing to the game -->
           <div>
@@ -838,7 +803,7 @@ async function install(pack?: string) {
 
             <div v-if="lib.selected.targets.includes('stepforge')" class="flex gap-2">
               <button
-                class="flex-1 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[12px] font-label-mono flex items-center justify-center gap-2 disabled:opacity-40"
+                class="flex-1 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[11px] font-label-mono flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
                 :disabled="installing"
                 title="Copy this song into the game's Songs folder"
                 @click="install()"
@@ -850,7 +815,7 @@ async function install(pack?: string) {
               </button>
               <button
                 v-if="savedPack"
-                class="flex-1 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[12px] font-label-mono flex items-center justify-center gap-2 disabled:opacity-40"
+                class="flex-1 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-variant text-[11px] font-label-mono flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
                 :disabled="installing"
                 :title="`Install all ${packSongCount} song(s) in “${savedPack}”`"
                 @click="install(savedPack)"
@@ -862,6 +827,38 @@ async function install(pack?: string) {
             <p v-if="packInfo && !packInfo.songsDirExists" class="text-[10px] text-tertiary-fixed-dim mt-1">
               Songs folder not found — set it in Settings.
             </p>
+          </div>
+
+          <div>
+            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Properties</span>
+            <ul class="space-y-1">
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">BPM</span>
+                <span class="text-primary-fixed-dim text-[12px] font-label-mono">{{ fmtBpm(lib.selected.bpm) }}</span>
+              </li>
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">Duration</span>
+                <span class="text-on-surface text-[12px] font-label-mono">{{ fmtDuration(lib.selected.durationSec) }}</span>
+              </li>
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">Onsets</span>
+                <span class="text-on-surface text-[12px] font-label-mono">{{ lib.selected.onsets ?? "—" }}</span>
+              </li>
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">Sustains</span>
+                <span class="text-on-surface text-[12px] font-label-mono">{{ lib.selected.sustainCount ?? "—" }}</span>
+              </li>
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">File</span>
+                <span class="text-on-surface text-[12px] font-label-mono truncate max-w-[140px]" :title="lib.selected.file">
+                  {{ lib.selected.file }}
+                </span>
+              </li>
+              <li class="flex justify-between items-center py-1.5 border-b border-outline-variant/50">
+                <span class="text-on-surface-variant text-[12px]">Size</span>
+                <span class="text-on-surface text-[12px] font-label-mono">{{ fmtSize(lib.selected.sizeBytes) }}</span>
+              </li>
+            </ul>
           </div>
         </div>
 
