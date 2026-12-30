@@ -87,7 +87,7 @@ async function load() {
     peaks.value = p.data;
     audioDuration.value = p.duration;
   } catch (e) {
-    if (props.audioPath === requested) error.value = `Could not decode audio: ${e}`;
+    if (props.audioPath === requested) error.value = String(e);
   } finally {
     if (props.audioPath === requested) loading.value = false;
     renderStatic();
@@ -289,9 +289,10 @@ onBeforeUnmount(() => {
     </div>
     <div
       v-else-if="error"
-      class="absolute inset-0 flex items-center justify-center font-label-mono text-label-mono text-error px-6 text-center"
+      :title="error"
+      class="absolute inset-0 flex items-center justify-center text-[12px] text-on-surface-variant px-6 text-center"
     >
-      {{ error }}
+      The waveform could not be drawn. Choose the song again to retry.
     </div>
     <div
       v-else-if="!analysis"
