@@ -7,6 +7,7 @@ mod headless;
 mod install;
 mod installs;
 mod library;
+mod remove;
 mod simfile;
 mod songmeta;
 mod update;
@@ -97,6 +98,8 @@ pub fn run() {
             commands::neural_status,
             commands::suggest_song_names,
             commands::save_song,
+            commands::delete_preview,
+            commands::delete_song,
             commands::default_folder,
             commands::export_song_folder,
             feedback::feedback_issue,

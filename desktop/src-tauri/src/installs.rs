@@ -153,6 +153,11 @@ pub fn note_copies(root: &Path, base: &str, here: Option<PathBuf>) -> Result<(),
     }
 }
 
+/// Drop the copies from the record that are not in the game any more.
+pub fn forget_missing(root: &Path, base: &str) -> Result<(), String> {
+    remember(root, base, copies(root, base, None))
+}
+
 /// Is a copy in the game's folder `songs` anywhere else than `here`, where
 /// installing puts it now?
 pub fn to_move(root: &Path, base: &str, songs: &Path, here: &Path) -> bool {
