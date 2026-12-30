@@ -22,6 +22,11 @@ def test_the_saved_name_wins(saved, monkeypatch):
     assert adapter._track_meta("s", {}) == {"title": "밤편지", "artist": "아이유", "music": "s.ogg"}
 
 
+def test_the_apps_export_folder_name_is_not_the_engines_concern(saved):
+    saved.write_text(json.dumps({"s": {"title": "T", "artist": "A", "folder": "A - T"}}), encoding="utf-8")
+    assert config.track_meta("s") == ("T", "A")
+
+
 def test_an_unnamed_song_gets_its_file_name_and_no_artist(saved):
     assert config.track_meta("my_new_song") == ("My New Song", "")
 

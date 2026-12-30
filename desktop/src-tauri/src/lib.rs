@@ -5,6 +5,7 @@ mod engine;
 mod feedback;
 mod headless;
 mod install;
+mod installs;
 mod library;
 mod simfile;
 mod songmeta;
@@ -95,7 +96,8 @@ pub fn run() {
             commands::argon_check,
             commands::neural_status,
             commands::suggest_song_names,
-            commands::set_song_meta,
+            commands::save_song,
+            commands::default_folder,
             commands::export_song_folder,
             feedback::feedback_issue,
             update::update_from_releases,

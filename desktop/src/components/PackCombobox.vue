@@ -9,6 +9,8 @@ const props = defineProps<{
   /** Names to offer, with an optional note shown beside each. */
   options: { name: string; note?: string }[];
   placeholder?: string;
+  /** Read out for the field, where no <label> is tied to it. */
+  label?: string;
 }>();
 const emit = defineEmits<{ "update:modelValue": [value: string]; commit: [] }>();
 
@@ -63,6 +65,7 @@ function onBlur() {
     <input
       :value="modelValue"
       :placeholder="placeholder"
+      :aria-label="label"
       class="w-full bg-surface-container-lowest border border-outline-variant rounded p-2 pr-7 text-on-surface text-[12px] focus:border-secondary outline-none"
       role="combobox"
       aria-autocomplete="list"

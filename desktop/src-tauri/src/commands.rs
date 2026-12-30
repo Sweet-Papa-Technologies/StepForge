@@ -23,6 +23,7 @@ use tauri::AppHandle;
 use crate::artwork;
 use crate::diagnostics;
 use crate::engine::{self, Settings};
+use crate::installs;
 
 /// Difficulty sets, straight from the engine (config.DIFFICULTIES and each
 /// adapter's grammar.DIFFICULTIES). `chart --difficulty` is argparse-restricted
@@ -54,6 +55,8 @@ pub struct Track {
     pub base: String,
     pub title: String,
     pub artist: String,
+    /// Folder name in a game or an export (`installs::folder_of`).
+    pub folder: String,
     pub file: String,
     pub path: String,
     /// False when the source is not .ogg — the engine cannot open it until converted.
@@ -228,6 +231,14 @@ fn scan_dir(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Is there an audio file of this name in the library?
+fn in_library(root: &Path, base: &str) -> bool {
+    let mut files = Vec::new();
+    scan_dir(&root.join("public/assets/tracks"), &mut files);
+    scan_dir(&root.join("assets/tracks"), &mut files);
+    files.iter().any(|p| p.file_stem().is_some_and(|s| s == base))
+}
+
 fn emitted_targets(root: &Path, base: &str) -> Vec<String> {
     let mut out = Vec::new();
     for t in ["stepforge", "saberforge"] {
@@ -336,6 +347,7 @@ fn track_from_path(
     .to_string();
 
     Track {
+        folder: installs::folder_of(root, &id, &base),
         id,
         base,
         title,
@@ -648,11 +660,14 @@ pub fn import_track(
         return Err(format!("no such file: {source}"));
     }
     let base = import_base(src.file_stem().and_then(|s| s.to_str()).unwrap_or("song"));
+    let is_new = !in_library(&root, &base);
     let named = crate::songmeta::suggest(&src);
     let title = title.filter(|t| !t.trim().is_empty()).unwrap_or(named.title);
     let artist = artist.unwrap_or(named.artist);
     let out = transcode_to_ogg(&app, &root, &src, &base)?;
-    name_song(&app, &root, &base, &title, &artist)?;
+    // Importing over a song keeps the folder it has in the game.
+    let folder = is_new.then(|| installs::default_folder(&root, &base, &title, &artist));
+    name_song(&app, &root, &base, &title, &artist, folder.as_deref())?;
     let (cat, meta) = catalogue(&root);
     Ok(track_from_path(&root, &out, &cat, &meta))
 }
@@ -671,7 +686,8 @@ pub fn convert_track(app: AppHandle, path: String) -> Result<Track, String> {
     let (cat, meta) = catalogue(&root);
     if !meta.contains_key(&base) {
         let m = crate::songmeta::suggest(&src);
-        name_song(&app, &root, &base, &m.title, &m.artist)?;
+        let folder = installs::default_folder(&root, &base, &m.title, &m.artist);
+        name_song(&app, &root, &base, &m.title, &m.artist, Some(&folder))?;
     }
     let (_, meta) = catalogue(&root);
     Ok(track_from_path(&root, &out, &cat, &meta))
@@ -1800,6 +1816,28 @@ pub fn chunk_modes() -> Vec<Value> {
 
 /* ----------------------------- packs & install ---------------------------- */
 
+/// The game's `Songs` directory: the one set in Settings, else the usual place.
+fn songs_dir(app: &AppHandle) -> Option<PathBuf> {
+    match engine::load_settings(app).songs_dir.trim() {
+        "" => crate::library::default_songs_dir(),
+        dir => Some(PathBuf::from(dir)),
+    }
+}
+
+/// The key of a song in `song_meta.json`: its id, for the few registered tracks
+/// whose id is not their base.
+fn id_of(root: &Path, base: &str) -> String {
+    let (cat, _) = catalogue(root);
+    cat.into_iter().find(|(_, b)| b == base).map_or_else(|| base.to_string(), |(id, _)| id)
+}
+
+/// Where the song goes in the game now, by its pack and folder name.
+fn place_of(app: &AppHandle, root: &Path, base: &str) -> Option<PathBuf> {
+    let packs = crate::library::load_packs(root).assignments;
+    let pack = packs.get(base).map_or(installs::DEFAULT_PACK, String::as_str);
+    Some(installs::place(&songs_dir(app)?, pack, &installs::folder_of(root, &id_of(root, base), base)))
+}
+
 /// Pack assignments plus the resolved game `Songs` directory.
 #[tauri::command(async)]
 pub fn list_packs(app: AppHandle) -> Result<Value, String> {
@@ -1808,12 +1846,7 @@ pub fn list_packs(app: AppHandle) -> Result<Value, String> {
     let mut names: Vec<String> = packs.assignments.values().cloned().collect();
     names.sort();
     names.dedup();
-    let s = engine::load_settings(&app);
-    let songs_dir = if s.songs_dir.trim().is_empty() {
-        crate::library::default_songs_dir()
-    } else {
-        Some(PathBuf::from(&s.songs_dir))
-    };
+    let songs_dir = songs_dir(&app);
     // Pack folders already in the game's Songs directory, so a song can be
     // filed under an existing pack without retyping its name.
     let mut installed: Vec<String> = songs_dir
@@ -1843,18 +1876,26 @@ pub fn list_packs(app: AppHandle) -> Result<Value, String> {
 #[tauri::command(async)]
 pub fn set_song_pack(app: AppHandle, base: String, pack: String) -> Result<(), String> {
     let root = engine::repo_root(&app)?;
-    let mut packs = crate::library::load_packs(&root);
+    file_song(&app, &root, &base, &pack)
+}
+
+/// See `set_song_pack`. A copy in the game stays where it is until the song is
+/// installed again; `installs` then moves it.
+fn file_song(app: &AppHandle, root: &Path, base: &str, pack: &str) -> Result<(), String> {
+    installs::note_copies(root, base, place_of(app, root, base))?;
+    let mut packs = crate::library::load_packs(root);
     if pack.trim().is_empty() {
-        packs.assignments.remove(&base);
+        packs.assignments.remove(base);
     } else {
-        packs.assignments.insert(base, pack.trim().to_string());
+        packs.assignments.insert(base.to_string(), pack.trim().to_string());
     }
-    crate::library::save_packs(&root, &packs)
+    crate::library::save_packs(root, &packs)
 }
 
 /// Copy emitted song folders into the game's Songs directory as
-/// `<Songs>/<Pack>/<Song>/`. With `base` set, installs that one song; otherwise
-/// installs every song assigned to `pack`.
+/// `<Songs>/<Pack>/<Folder>/` (see `installs`). With `base` set, installs that
+/// one song; otherwise installs every song assigned to `pack`. A song that
+/// cannot be installed does not stop the rest: `skipped` says why.
 #[tauri::command(async)]
 pub fn install_to_game(
     app: AppHandle,
@@ -1862,13 +1903,7 @@ pub fn install_to_game(
     pack: Option<String>,
 ) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let s = engine::load_settings(&app);
-    let songs_dir = if s.songs_dir.trim().is_empty() {
-        crate::library::default_songs_dir()
-            .ok_or("could not determine the game's Songs directory")?
-    } else {
-        PathBuf::from(&s.songs_dir)
-    };
+    let songs_dir = songs_dir(&app).ok_or("could not determine the game's Songs directory")?;
     if !songs_dir.is_dir() {
         return Err(format!(
             "Songs directory not found: {}. Set it in Settings.",
@@ -1889,23 +1924,34 @@ pub fn install_to_game(
         return Err("nothing to install".into());
     }
 
+    let (_, names) = catalogue(&root);
     let mut installed = Vec::new();
+    let mut skipped = Vec::new();
     for b in targets {
         let Some(src) = artwork::chart_dir(&root, &b) else {
             continue; // not charted for StepMania yet
         };
         let pack_name = pack
-            .clone()
-            .or_else(|| assignments.get(&b).cloned())
-            .unwrap_or_else(|| "StepForge".to_string());
-        let dest = songs_dir.join(&pack_name).join(&b);
-        crate::library::copy_song_folder(&src, &dest).map_err(|e| e.to_string())?;
-        installed.push(dest.to_string_lossy().to_string());
+            .as_deref()
+            .or_else(|| assignments.get(&b).map(String::as_str))
+            .unwrap_or(installs::DEFAULT_PACK);
+        let id = id_of(&root, &b);
+        let dest = installs::place(&songs_dir, pack_name, &installs::folder_of(&root, &id, &b));
+        match installs::install(&root, &songs_dir, &src, &dest, &b) {
+            Ok(()) => installed.push(dest.to_string_lossy().to_string()),
+            Err(e) => {
+                let title = names.get(&id).map_or(b.as_str(), |(t, _)| t.as_str());
+                skipped.push(format!("“{title}”: {e}"));
+            }
+        }
+    }
+    if installed.is_empty() && !skipped.is_empty() {
+        return Err(format!("Not installed: {}", skipped.join("\n")));
     }
     if installed.is_empty() {
         return Err("There are no charts to install yet. Generate them first.".into());
     }
-    Ok(json!({ "installed": installed }))
+    Ok(json!({ "installed": installed, "skipped": skipped }))
 }
 
 /* ------------------------------- song art -------------------------------- */
@@ -2383,46 +2429,57 @@ fn name_song(
     id: &str,
     title: &str,
     artist: &str,
+    folder: Option<&str>,
 ) -> Result<(usize, bool), String> {
-    let meta = crate::songmeta::save(root, id, title, artist)?;
     let (cat, _) = catalogue(root);
     let base = cat.get(id).cloned().unwrap_or_else(|| id.to_string());
-    let changed = crate::library::set_song_names(
-        &target_dir(root, "stepforge").join(&base),
-        &meta.title,
-        &meta.artist,
-    )?;
-    // The copy "Install song" made, if there is one where it would put it now.
-    let songs_dir = match engine::load_settings(app).songs_dir.trim() {
-        "" => crate::library::default_songs_dir(),
-        dir => Some(PathBuf::from(dir)),
-    };
-    let pack = crate::library::load_packs(root)
-        .assignments
-        .get(&base)
-        .cloned()
-        .unwrap_or_else(|| "StepForge".to_string());
-    let mut in_game = false;
-    if let Some(dir) = songs_dir.map(|d| d.join(pack).join(&base)) {
-        if changed > 0 && crate::library::is_stepforge_song(&dir) {
-            in_game = crate::library::set_song_names(&dir, &meta.title, &meta.artist)? > 0;
-        }
+    // Before the folder name changes, which says where to look.
+    let in_game = installs::copies(root, &base, place_of(app, root, &base));
+    installs::note_copies(root, &base, place_of(app, root, &base))?;
+    let meta = crate::songmeta::save(root, id, title, artist, folder)?;
+    let emitted = target_dir(root, "stepforge").join(&base);
+    let changed = crate::library::set_song_names(&emitted, &meta.title, &meta.artist)?;
+    let mut renamed = 0;
+    for dir in in_game.iter().filter(|_| changed > 0) {
+        renamed += crate::library::set_song_names(dir, &meta.title, &meta.artist)?;
     }
-    Ok((changed, in_game))
+    Ok((changed, renamed > 0))
 }
 
-/// Set a song's title and artist. Charts it already has are updated in place,
-/// here and in the game; nothing is generated again.
+/// The folder name a song called this would be given.
 #[tauri::command(async)]
-pub fn set_song_meta(
+pub fn default_folder(app: AppHandle, track_id: String, title: String, artist: String) -> Result<String, String> {
+    Ok(installs::default_folder(&engine::repo_root(&app)?, &track_id, &title, &artist))
+}
+
+/// Save everything the user sets about a song: title, artist, folder name (blank
+/// for the default one) and pack (blank for none). Charts it already has are
+/// updated in place, here and in the game; nothing is generated again. `move` is
+/// true when the copy in the game is still under the old pack or folder name:
+/// installing the song moves it.
+#[tauri::command(async)]
+pub fn save_song(
     app: AppHandle,
     track_id: String,
     title: String,
     artist: String,
+    folder: String,
+    pack: String,
 ) -> Result<Value, String> {
     let root = engine::repo_root(&app)?;
-    let (charts, in_game) = name_song(&app, &root, &track_id, &title, &artist)?;
-    Ok(json!({ "charts": charts, "inGame": in_game }))
+    let (cat, _) = catalogue(&root);
+    let base = cat.get(&track_id).cloned().unwrap_or_else(|| track_id.clone());
+    let folder = match installs::safe_folder(&folder) {
+        f if f.is_empty() => installs::default_folder(&root, &track_id, &title, &artist),
+        f => f,
+    };
+    let (charts, in_game) = name_song(&app, &root, &track_id, &title, &artist, Some(&folder))?;
+    file_song(&app, &root, &base, &pack)?;
+    let to_move = match (songs_dir(&app), place_of(&app, &root, &base)) {
+        (Some(songs), Some(here)) => installs::to_move(&root, &base, &songs, &here),
+        _ => false,
+    };
+    Ok(json!({ "charts": charts, "inGame": in_game, "move": to_move }))
 }
 
 /// Copy an emitted song folder to a destination. Returns the created path.
@@ -2443,8 +2500,8 @@ pub fn export_song_folder(
     if !src.is_dir() {
         return Err(format!("no emitted {target} folder for '{base}'"));
     }
-    let dest = PathBuf::from(&dest_dir).join(&base);
-    crate::library::copy_song_folder(&src, &dest).map_err(|e| e.to_string())?;
+    let dest = PathBuf::from(&dest_dir).join(installs::folder_of(&root, &id_of(&root, &base), &base));
+    installs::export(&src, &dest, &base).map_err(|e| format!("not exported: {e}"))?;
     Ok(dest.to_string_lossy().into())
 }
 
@@ -2551,7 +2608,7 @@ mod tests {
         std::fs::create_dir_all(f.0.join("tools/beatforge")).unwrap();
         std::fs::write(f.0.join("tools/beatforge/config.py"), "TRACK_META['a'] = ('It\\'s Old', 'X')\n").unwrap();
         assert_eq!(catalogue(&f.0).1["a"].0, "It's Old");
-        crate::songmeta::save(&f.0, "a", "Don't Stop", "Me").unwrap();
+        crate::songmeta::save(&f.0, "a", "Don't Stop", "Me", None).unwrap();
         assert_eq!(catalogue(&f.0).1["a"], ("Don't Stop".to_string(), "Me".to_string()));
     }
 

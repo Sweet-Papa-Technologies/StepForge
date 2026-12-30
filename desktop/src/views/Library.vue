@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { useRouter } from "vue-router";
+import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useLibrary } from "../stores/library";
 import { api } from "../lib/api";
@@ -16,6 +16,7 @@ import { chosenDifficulties } from "../lib/difficulties";
 import DifficultyPicker from "../components/DifficultyPicker.vue";
 import ArtworkBox from "../components/ArtworkBox.vue";
 import PackCombobox from "../components/PackCombobox.vue";
+import SongDetails from "../components/SongDetails.vue";
 import DropZone from "../components/DropZone.vue";
 import ImportSongs from "../components/ImportSongs.vue";
 import TrackCard from "../components/TrackCard.vue";
@@ -34,8 +35,8 @@ function packOf(base: string): string {
 }
 
 /** Right-click actions for a track card, gated on what the track can do. */
-function trackMenu({ event, track }: { event: MouseEvent; track: Track }) {
-  lib.select(track.base);
+async function trackMenu({ event, track }: { event: MouseEvent; track: Track }) {
+  if (!(await lib.select(track.base))) return;
   const base = track.base;
   const items: MenuItem[] = [
     {
@@ -117,24 +118,6 @@ const query = ref("");
 const converting = ref<string | null>(null);
 const notice = ref<string | null>(null);
 
-// What the song is called, in the charts and so in the game.
-const editTitle = ref("");
-const editArtist = ref("");
-const savingMeta = ref(false);
-const metaChanged = computed(() => {
-  const t = lib.selected;
-  return !!t && (editTitle.value.trim() !== t.title || editArtist.value.trim() !== t.artist);
-});
-// Also when the song's name changes under us (it was imported again).
-watch(
-  () => [lib.selected?.base, lib.selected?.title, lib.selected?.artist],
-  () => {
-    editTitle.value = lib.selected?.title ?? "";
-    editArtist.value = lib.selected?.artist ?? "";
-  },
-  { immediate: true },
-);
-
 // Real waveform + analysis overlay for the selected track (not a placeholder).
 // shallowRef so Vue doesn't deep-proxy the large analysis payload.
 const selectedAudio = shallowRef<string | null>(null);
@@ -175,9 +158,14 @@ const filtered = computed(() => {
 });
 
 const importer = ref<InstanceType<typeof ImportSongs> | null>(null);
-const importSongs = () => void importer.value?.pick();
+/** Importing selects the new song, so the one that is open is left first. */
+const importSongs = async () => {
+  if (await lib.leave()) void importer.value?.pick();
+};
+onBeforeRouteLeave(() => lib.leave());
 
 async function convert(t: Track) {
+  if (!(await lib.leave())) return; // converting selects the song
   converting.value = t.base;
   lib.error = null;
   try {
@@ -192,7 +180,6 @@ async function convert(t: Track) {
 
 /* ---------------- song manager: packs, artwork, game install -------------- */
 const packInfo = ref<PackInfo | null>(null);
-const packName = ref("");
 const assets = ref<SongAssets | null>(null);
 const installing = ref(false);
 const artPrompt = ref("");
@@ -212,32 +199,18 @@ const assetVersion = ref(Date.now());
 /** ITGmania reads PNG, JPG, GIF and BMP images; a WebP one shows only here. */
 const webpArt = computed(() => [assets.value?.banner, assets.value?.background].some((p) => /\.webp$/i.test(p ?? "")));
 
-async function loadSongManager(base: string | null) {
-  if (!settings.loaded) await settings.load();
+async function loadPacks() {
   // Fetched into a local first: this runs from an immediate watcher above the
   // `packInfo` declaration, and `packInfo.value = await …` would touch the ref
   // before the await, i.e. before it exists.
   const info = await api.listPacks();
   packInfo.value = info;
-  // An unfiled song is offered the pack used last, so filing a run of songs
-  // into one pack is "save, save, save" rather than retyping the name.
-  packName.value = base ? (info.assignments[base] ?? settings.value.lastPack ?? "") : "";
+}
+async function loadSongManager(base: string | null) {
+  if (!settings.loaded) await settings.load();
+  await loadPacks();
   assets.value = base ? await api.getSongAssets(base) : null;
   assetVersion.value++;
-}
-
-async function savePack() {
-  const t = lib.selected;
-  if (!t) return;
-  const name = packName.value.trim();
-  packName.value = name;
-  await api.setSongPack(t.base, name);
-  packInfo.value = await api.listPacks();
-  if (name && settings.value.lastPack !== name) {
-    settings.value.lastPack = name;
-    void settings.save();
-  }
-  notice.value = name ? `Assigned to pack "${name}"` : "Removed from pack";
 }
 
 /** Packs to offer: ones songs are filed under here, and folders that already
@@ -468,6 +441,8 @@ const packSongCount = computed(() => {
 async function install(pack?: string) {
   const t = lib.selected;
   if (!t && !pack) return;
+  // The pack and folder name say where it goes: settle unsaved ones first.
+  if (!(await lib.leave())) return;
   installing.value = true;
   lib.error = null;
   try {
@@ -478,30 +453,11 @@ async function install(pack?: string) {
       r.installed.length === 1
         ? `Installed to ${r.installed[0]}`
         : `Installed ${r.installed.length} songs to the game`;
+    if (r.skipped.length) lib.error = `Not installed: ${r.skipped.join("\n")}`;
   } catch (e) {
     lib.error = String(e);
   } finally {
     installing.value = false;
-  }
-}
-
-async function saveMeta() {
-  const t = lib.selected;
-  if (!t) return;
-  savingMeta.value = true;
-  try {
-    const { charts, inGame } = await api.setSongMeta(t.id, editTitle.value, editArtist.value);
-    const name = `Saved “${editTitle.value.trim()}”.`;
-    notice.value = inGame
-      ? `${name} The copy in your game is updated too. To see it, choose Reload Songs/Courses in the game’s options.`
-      : charts
-        ? `${name} Its charts are updated; install the song to put them in your game.`
-        : `${name} Its charts will carry this name.`;
-    await lib.refresh();
-  } catch (e) {
-    lib.error = String(e);
-  } finally {
-    savingMeta.value = false;
   }
 }
 </script>
@@ -699,30 +655,13 @@ async function saveMeta() {
             </div>
           </div>
 
-          <!-- What the song is called: saving also updates the charts it already has -->
-          <form @submit.prevent="saveMeta">
-            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Name &amp; artist</span>
-            <input
-              v-model="editTitle"
-              placeholder="Title"
-              aria-label="Title"
-              class="w-full bg-surface-container-lowest border border-outline-variant rounded p-2 text-[13px] text-on-surface mb-2 outline-none focus:border-secondary"
-            />
-            <input
-              v-model="editArtist"
-              placeholder="Artist"
-              aria-label="Artist"
-              class="w-full bg-surface-container-lowest border border-outline-variant rounded p-2 text-[13px] text-on-surface mb-2 outline-none focus:border-secondary"
-            />
-            <button
-              type="submit"
-              class="w-full py-2 border border-outline-variant text-on-surface font-label-mono rounded hover:bg-surface-variant transition-all disabled:opacity-40"
-              :disabled="savingMeta || !editTitle.trim() || (lib.selected.registered && !metaChanged)"
-            >
-              {{ savingMeta ? "Saving…" : "Save name" }}
-            </button>
-            <p class="text-[11px] text-on-surface-variant mt-1">What your game shows. Charts you already made are updated too.</p>
-          </form>
+          <SongDetails
+            :track="lib.selected"
+            :pack-info="packInfo"
+            :pack-options="packOptions"
+            :reload-packs="loadPacks"
+            @saved="(m: string) => (notice = m)"
+          />
 
           <div>
             <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Properties</span>
@@ -756,34 +695,10 @@ async function saveMeta() {
             </ul>
           </div>
 
-          <!-- Song manager: pack, artwork, install to the game -->
+          <!-- Artwork, and installing to the game -->
           <div>
-            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Song Manager</span>
-
-            <!-- Pack assignment works before charting, so you can file as you go -->
-            <label class="block text-[11px] text-on-surface-variant mb-1">Pack</label>
-            <div class="flex gap-2 mb-2">
-              <PackCombobox v-model="packName" :options="packOptions" placeholder="Unfiled" @commit="savePack" />
-              <button
-                class="px-2 rounded border border-outline-variant text-on-surface hover:bg-surface-variant"
-                title="Save pack"
-                @click="savePack"
-              >
-                <span class="material-symbols-outlined text-[16px]">save</span>
-              </button>
-            </div>
-            <p v-if="packName.trim() !== savedPack" class="text-[10px] text-tertiary-fixed-dim mb-1">
-              {{ packName.trim() ? `Not saved yet — save to file this song under “${packName.trim()}”.` : "Save to remove this song from its pack." }}
-            </p>
-            <p v-if="packSongCount > 1" class="text-[10px] text-on-surface-variant mb-3">
-              “{{ savedPack }}” holds {{ packSongCount }} songs.
-            </p>
-            <div v-else class="mb-3"></div>
-          </div>
-
-          <div>
+            <span class="text-on-surface-variant text-[10px] font-label-mono uppercase tracking-widest mb-2 block">Artwork &amp; game</span>
             <!-- Artwork: kept as soon as it is picked, also before the song has charts -->
-            <span class="block text-[11px] text-on-surface-variant mb-1">Artwork</span>
             <div class="grid grid-cols-2 gap-2 mb-1">
               <ArtworkBox
                 v-for="k in (['banner', 'background'] as const)"

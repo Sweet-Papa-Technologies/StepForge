@@ -98,7 +98,7 @@ export const api = {
   listPacks: () => invoke<PackInfo>("list_packs"),
   setSongPack: (base: string, pack: string) => invoke<void>("set_song_pack", { base, pack }),
   installToGame: (opts: { base?: string; pack?: string }) =>
-    invoke<{ installed: string[] }>("install_to_game", opts),
+    invoke<{ installed: string[]; skipped: string[] }>("install_to_game", opts),
 
   // Song artwork. It can be set before the song has charts; its first chart then uses it.
   getSongAssets: (base: string) => invoke<SongAssets>("get_song_assets", { base }),
@@ -135,9 +135,14 @@ export const api = {
   /** The local neural engine: weights installed?, where, presets and sliders.
    *  Free and offline. Uses the SAVED settings (the model folder). */
   neuralStatus: () => invoke<Partial<NeuralStatus>>("neural_status"),
-  /** Save a song's title and artist, and write them into the charts it already has. */
-  setSongMeta: (trackId: string, title: string, artist: string) =>
-    invoke<{ charts: number; inGame: boolean }>("set_song_meta", { trackId, title, artist }),
+  /** Save what the user sets about a song. The charts it already has are updated.
+   *  A blank `folder` means the default name, a blank `pack` none. `move`: the
+   *  copy in the game is still under the old pack or folder name. */
+  saveSong: (song: { trackId: string; title: string; artist: string; folder: string; pack: string }) =>
+    invoke<{ charts: number; inGame: boolean; move: boolean }>("save_song", song),
+  /** The folder name a song called this gets unless the user picks one. */
+  defaultFolder: (trackId: string, title: string, artist: string) =>
+    invoke<string>("default_folder", { trackId, title, artist }),
   exportSongFolder: (base: string, target: Target, destDir: string) =>
     invoke<string>("export_song_folder", { base, target, destDir }),
 };

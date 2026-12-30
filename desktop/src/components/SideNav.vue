@@ -33,10 +33,10 @@ const switchable = computed(() => {
 });
 
 /** Switching keeps you on the same kind of screen where that makes sense. */
-function pick(base: string) {
-  lib.select(base);
+async function pick(base: string) {
   switcherOpen.value = false;
   filter.value = "";
+  if (!(await lib.select(base))) return;
   const name = router.currentRoute.value.name;
   if (name === "analyze" || name === "generate" || name === "results") {
     router.push({ name: name as string, params: { base } });

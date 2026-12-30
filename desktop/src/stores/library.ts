@@ -2,6 +2,13 @@ import { defineStore } from "pinia";
 import { api } from "../lib/api";
 import type { EngineStatus, Track } from "../lib/types";
 
+/** Changes to the selected song that are not saved yet, held by the screen that
+ *  shows them. `ask` says whether it is all right to leave the song. */
+export interface Unsaved {
+  dirty: () => boolean;
+  ask: () => Promise<boolean>;
+}
+
 export const useLibrary = defineStore("library", {
   state: () => ({
     tracks: [] as Track[],
@@ -13,6 +20,7 @@ export const useLibrary = defineStore("library", {
     statusLoading: false,
     error: null as string | null,
     status: null as EngineStatus | null,
+    unsaved: null as Unsaved | null,
   }),
   getters: {
     selected: (s): Track | undefined => s.tracks.find((t) => t.base === s.selectedBase),
@@ -50,8 +58,16 @@ export const useLibrary = defineStore("library", {
         this.statusLoading = false;
       }
     },
-    select(base: string) {
+    /** Before leaving the selected song: false when the user wants to stay. */
+    async leave(): Promise<boolean> {
+      return !this.unsaved?.dirty() || (await this.unsaved.ask());
+    },
+    /** Select a song. False when the user stays on one with unsaved changes. */
+    async select(base: string): Promise<boolean> {
+      // Without unsaved changes this happens at once, not a tick later.
+      if (base !== this.selectedBase && this.unsaved?.dirty() && !(await this.leave())) return false;
       this.selectedBase = base;
+      return true;
     },
     async importFrom(path: string, title?: string, artist?: string) {
       const t = await api.importTrack(path, title, artist);

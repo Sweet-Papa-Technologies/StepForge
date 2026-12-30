@@ -9,6 +9,8 @@ export interface Track {
   base: string;
   title: string;
   artist: string;
+  /** Folder name in the game and in exports. */
+  folder: string;
   file: string;
   path: string;
   isOgg: boolean;
