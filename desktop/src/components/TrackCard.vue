@@ -9,7 +9,7 @@ import Waveform from "./Waveform.vue";
 const props = defineProps<{ track: Track; selected: boolean; checked?: boolean; busy?: boolean }>();
 const emit = defineEmits<{
   (e: "select", base: string): void;
-  /** Tick/untick for bulk generation; `range` = shift-click from the last tick. */
+  /** Tick/untick to generate or delete several; `range` = shift-click from the last tick. */
   (e: "check", payload: { base: string; range: boolean }): void;
   (e: "convert", track: Track): void;
   (e: "menu", payload: { event: MouseEvent; track: Track }): void;
@@ -69,7 +69,7 @@ function onCardClick(e: MouseEvent) {
     <div class="p-4 border-b border-outline-variant flex items-start justify-between gap-2">
       <label
         class="shrink-0 mt-0.5 -ml-1 p-1 rounded cursor-pointer hover:bg-surface-variant"
-        :title="track.isOgg ? 'Select for bulk generation (Shift-click a range)' : 'Convert to .ogg before charting'"
+        :title="track.isOgg ? 'Select (Shift-click for a range)' : 'Convert to .ogg before charting'"
         @click.stop
       >
         <input

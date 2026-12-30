@@ -469,3 +469,12 @@ export interface NeuralUserPreset {
   /** The rhythm options saved with it; absent in presets from before them. */
   options?: DecodeOptions;
 }
+
+/** What deleting a song would touch besides the app's own data. */
+export interface DeletePreview {
+  base: string;
+  /** Folders of this song in the game. */
+  inGame: string[];
+  /** Audio put in the library folder by hand, which may be the only copy. */
+  handPlaced: string[];
+}

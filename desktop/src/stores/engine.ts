@@ -227,6 +227,10 @@ export const useEngine = defineStore("engine", {
       job.success = false;
       job.lines.push({ stream: "stderr", line: String(err) });
     },
+    /** Drop the finished runs of a song that was deleted. */
+    forget(trackId: string) {
+      for (const j of Object.values(this.jobs)) if (!j.running && j.trackId === trackId) delete this.jobs[j.id];
+    },
     async startAnalyze(trackId: string, backend: string, force = false): Promise<Job> {
       const job = this._make("analyze", trackId);
       try {
