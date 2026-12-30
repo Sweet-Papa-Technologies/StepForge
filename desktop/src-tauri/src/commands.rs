@@ -1889,6 +1889,8 @@ pub fn install_to_game(
     let assignments = crate::library::packs_in_library(&root).assignments;
 
     let targets: Vec<String> = match (&base, &pack) {
+        // Its charts can be there still when its file was deleted by hand.
+        (Some(b), _) if !in_library(&root, b) => return Err(format!("“{b}” is not in your library.")),
         (Some(b), _) => vec![b.clone()],
         (None, Some(p)) => crate::library::Packs {
             assignments: assignments.clone(),

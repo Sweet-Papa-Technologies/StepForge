@@ -122,8 +122,13 @@ pub fn delete_song(root: &Path, base: &str, ids: &[&str], in_game: &[PathBuf]) -
         }
         failed.is_empty()
     };
-    let ours = in_game.iter().filter(|d| library::is_stepforge_song(d)).cloned().collect();
-    let clean = remove_all(ours) & remove_all(data_paths(root, base, &others));
+    let ours: Vec<PathBuf> = in_game.iter().filter(|d| library::is_stepforge_song(d)).cloned().collect();
+    let clean = remove_all(ours.clone()) & remove_all(data_paths(root, base, &others));
+    // The last song of a pack leaves an empty folder. `remove_dir` removes only
+    // an empty one: a pack with anything else in it stays.
+    for pack in ours.iter().filter_map(|d| d.parent()) {
+        let _ = std::fs::remove_dir(pack);
+    }
     if clean {
         installs::forget_missing(root, base)?;
         library::unfile(root, base)?;
@@ -249,6 +254,26 @@ mod tests {
         assert!(!game[0].exists());
         assert!(game[1].join("song.ssc").is_file());
         assert!(game[2].join("readme.txt").is_file());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pack_goes_from_the_game_with_its_last_song() {
+        let d = tmp("pack");
+        for s in ["one", "two"] {
+            add_song(&d, s);
+            put(&d, &format!("Songs/Mix/{s}/{s}.ssc"), "#CREDIT:StepForge;");
+        }
+        add_song(&d, "three");
+        put(&d, "Songs/Art/three/three.ssc", "#CREDIT:StepForge;");
+        put(&d, "Songs/Art/banner.png", "png");
+        let del = |s: &str, pack: &str| delete_song(&d, s, &[s], &[d.join("Songs").join(pack).join(s)]).unwrap();
+        del("one", "Mix");
+        assert!(d.join("Songs/Mix/two/two.ssc").is_file());
+        del("two", "Mix");
+        assert!(!d.join("Songs/Mix").exists() && d.join("Songs").is_dir());
+        del("three", "Art");
+        assert!(d.join("Songs/Art/banner.png").is_file(), "something else is in it");
         let _ = std::fs::remove_dir_all(&d);
     }
 
