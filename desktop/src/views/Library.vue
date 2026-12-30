@@ -217,7 +217,7 @@ async function afterDelete(r: { songs: Track[]; fromGame: boolean; inGame: numbe
     (!r.inGame
       ? ""
       : r.fromGame
-        ? " Your game’s copies are gone too. To update its song list, choose Reload Songs/Courses in the game’s options."
+        ? ` ${r.inGame === 1 ? "The copy in your game is" : "The copies in your game are"} gone too. To update the game’s song list, choose Reload Songs/Courses in its options.`
         : ` Your game still has ${r.songs.length === 1 ? "its copy" : r.inGame === 1 ? "a copy of 1 of them" : `copies of ${r.inGame} of them`}.`);
 }
 
