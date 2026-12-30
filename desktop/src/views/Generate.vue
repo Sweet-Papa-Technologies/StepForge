@@ -383,12 +383,13 @@ onMounted(async () => {
           <h2 class="font-headline-lg text-headline-lg text-on-surface">Chart Configuration</h2>
           <p class="font-body-md text-on-surface-variant mt-2 flex items-center gap-2">
             <span class="material-symbols-outlined text-sm">music_note</span>
-            {{ track?.title ?? "No track selected" }}
-            <span v-if="track?.artist" class="text-on-surface-variant">— {{ track.artist }}</span>
+            <span class="min-w-0 truncate" :title="track?.title">
+              {{ track?.title ?? "No song selected" }}<template v-if="track?.artist"> — {{ track.artist }}</template>
+            </span>
             <router-link
               v-if="track?.isOgg"
               :to="{ name: 'analyze', params: { base: track.base } }"
-              class="ml-2 text-[12px] text-secondary-container hover:underline flex items-center gap-1"
+              class="ml-2 shrink-0 text-[12px] text-secondary-container hover:underline flex items-center gap-1"
               title="Tempo, beat grid and onsets. Generating analyzes the song automatically when it needs to."
             >
               <span class="material-symbols-outlined text-[14px]">graphic_eq</span> View analysis
@@ -731,7 +732,7 @@ onMounted(async () => {
       </header>
 
       <div class="p-margin-desktop flex-1 overflow-y-auto flex flex-col gap-6 min-h-0">
-        <StagePipeline :stages="stages" :current="job?.stage ?? 0" :running="running" :details="stageDetails" />
+        <StagePipeline :stages="stages" :current="job?.stage ?? -1" :running="running" :details="stageDetails" />
 
         <div v-if="failure" class="rounded-lg border border-error/40 bg-error-container/20 p-3 text-error text-[12px] font-label-mono whitespace-pre-wrap">
           {{ failure }}

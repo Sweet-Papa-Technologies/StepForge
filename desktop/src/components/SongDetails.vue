@@ -58,12 +58,14 @@ watch(
   () => [props.track.id, draft.title, draft.artist] as const,
   ([id, title, artist], was) => {
     window.clearTimeout(timer);
+    const typing = was?.[0] === id;
+    if (!typing) suggested.value = ""; // it is about the song before this one
     timer = window.setTimeout(
       async () => {
         const name = await api.defaultFolder(id, title, artist).catch(() => "");
         if (props.track.id === id && draft.title === title && draft.artist === artist) suggested.value = name;
       },
-      was ? 200 : 0,
+      typing ? 200 : 0,
     );
   },
   { immediate: true },

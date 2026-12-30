@@ -127,8 +127,8 @@ function onCardClick(e: MouseEvent) {
         />
       </label>
       <div class="min-w-0 flex-1">
-        <h3 class="font-headline-md text-body-lg text-on-surface font-semibold mb-1 truncate">{{ track.title }}</h3>
-        <p class="text-on-surface-variant text-[12px] truncate">{{ track.artist || track.file }}</p>
+        <h3 class="font-headline-md text-body-lg text-on-surface font-semibold mb-1 truncate" :title="track.title">{{ track.title }}</h3>
+        <p class="text-on-surface-variant text-[12px] truncate" :title="track.artist || track.file">{{ track.artist || track.file }}</p>
       </div>
       <StatusBadge :status="track.status" />
     </div>
