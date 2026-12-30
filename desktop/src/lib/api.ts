@@ -3,6 +3,7 @@ import type {
   Analysis,
   ArgonCheck,
   Chart,
+  DeletePreview,
   EngineStatus,
   GeminiModel,
   InklingCheck,
@@ -26,6 +27,11 @@ export const api = {
   importTrack: (source: string, title?: string, artist?: string) =>
     invoke<Track>("import_track", { source, title, artist }),
   convertTrack: (path: string) => invoke<Track>("convert_track", { path }),
+
+  /** What deleting these songs would touch besides the app's own data. */
+  deletePreview: (bases: string[]) => invoke<DeletePreview[]>("delete_preview", { bases }),
+  /** Delete a song and everything made for it; with `fromGame` its copies in the game too. */
+  deleteSong: (base: string, fromGame: boolean) => invoke<void>("delete_song", { base, fromGame }),
 
   getAnalysis: (base: string) => invoke<Analysis | null>("get_analysis", { base }),
   trackAudioPath: (base: string) => invoke<string | null>("track_audio_path", { base }),

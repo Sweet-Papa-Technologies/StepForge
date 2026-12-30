@@ -8,6 +8,9 @@ export interface Peaks {
 
 const cache = new Map<string, Peaks>();
 
+/** Forget every waveform: a file that was deleted can come back as another song. */
+export const clearPeaks = () => cache.clear();
+
 /**
  * Decode an audio file and reduce it to `buckets` peak amplitudes so the
  * waveform reflects the real track rather than a placeholder.
