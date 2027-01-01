@@ -1,24 +1,24 @@
 # StepForge downloads
 
-Updated 2026-12-31 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
+Updated 2027-01-01 (UTC) by the `download-stats` workflow from GitHub's release download counters. Raw data: [downloads.csv](downloads.csv).
 
-**258 downloads** of installers across 10 releases.
+**263 downloads** of installers across 10 releases.
 
 | Platform | Downloads |
 |---|---:|
-| Windows | 131 |
-| macOS (Apple silicon) | 33 |
-| macOS (Intel) | 22 |
-| Linux AppImage | 49 |
+| Windows | 133 |
+| macOS (Apple silicon) | 34 |
+| macOS (Intel) | 23 |
+| Linux AppImage | 50 |
 | Linux .deb | 23 |
 
 ## By release
 
 | Release | Windows | macOS (Apple silicon) | macOS (Intel) | Linux AppImage | Linux .deb | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| [v0.1.0-beta.13](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.13) | 26 | 3 | 2 | 5 | 4 | 40 |
+| [v0.1.0-beta.13](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.13) | 28 | 4 | 3 | 5 | 4 | 44 |
 | [v0.1.0-beta.12](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.12) | 20 | 7 | 5 | 5 | 4 | 41 |
-| [v0.1.0-beta.11](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.11) | 57 | 8 | 5 | 16 | 4 | 90 |
+| [v0.1.0-beta.11](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.11) | 57 | 8 | 5 | 17 | 4 | 91 |
 | [v0.1.0-beta.10](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.10) | 2 | 2 | 1 | 2 | 2 | 9 |
 | [v0.1.0-beta.6](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.6) | 11 | 3 | 4 | 6 | 3 | 27 |
 | [v0.1.0-beta.5](https://github.com/Sweet-Papa-Technologies/StepForge/releases/tag/v0.1.0-beta.5) | 6 | 4 | 1 | 10 | 1 | 22 |
@@ -33,6 +33,7 @@ Each day's increase in the running total (all releases and platforms).
 
 | Date | New | Running total |
 |---|---:|---:|
+| 2027-01-01 | 5 | 263 |
 | 2026-12-31 | 9 | 258 |
 | 2026-12-30 | 4 | 249 |
 | 2026-12-29 | 2 | 245 |
